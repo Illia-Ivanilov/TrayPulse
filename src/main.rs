@@ -6,7 +6,7 @@ mod log;
 mod text;
 mod tray;
 
-use app::{Event, State};
+use app::{Event, MenuCommand, State};
 use error::Error;
 use std::cell::RefCell;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
@@ -14,8 +14,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, WINDOW_EX_STYLE, WM_DESTROY,
+    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+    MSG, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, WINDOW_EX_STYLE, WM_DESTROY,
     WNDCLASSW, WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
@@ -66,17 +66,36 @@ unsafe extern "system" fn wnd_proc(
         s.as_ref()
             .and_then(|s| app::classify(msg, wparam, lparam, s.taskbar_created))
     });
-    if event == Some(Event::TaskbarCreated) {
-        STATE.with_borrow(|s| {
-            if let Some(s) = s {
-                for id in ICON_IDS {
-                    if let Err(e) = tray::add(hwnd, id, &s.icon, text::TRAY_TIP) {
-                        log::log("ERROR", &e.to_string());
+    match event {
+        Some(Event::TaskbarCreated) => {
+            STATE.with_borrow(|s| {
+                if let Some(s) = s {
+                    for id in ICON_IDS {
+                        if let Err(e) = tray::add(hwnd, id, &s.icon, text::TRAY_TIP) {
+                            log::log("ERROR", &e.to_string());
+                        }
                     }
                 }
+            });
+            return LRESULT(0);
+        }
+        Some(Event::ShowMenu { x, y }) => {
+            let items = [(MenuCommand::Exit.id(), text::MENU_EXIT)];
+            match tray::OwnedMenu::new(&items) {
+                Ok(menu) => tray::show_menu(hwnd, &menu, x, y),
+                Err(e) => log::log("ERROR", &e.to_string()),
             }
-        });
-        return LRESULT(0);
+            return LRESULT(0);
+        }
+        Some(Event::Command(MenuCommand::Exit)) => {
+            // WM_DESTROY below deletes every icon (NIM_DELETE) and ends the loop.
+            // SAFETY: destroys our own window from its own thread.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+            return LRESULT(0);
+        }
+        None => {}
     }
     if msg == WM_DESTROY {
         for id in ICON_IDS {

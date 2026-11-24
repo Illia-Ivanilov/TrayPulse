@@ -66,7 +66,7 @@ Estimated total is ~650 changed lines, over the 400–500 limit, so the stage sh
 - **Depends on**: S2-T2.
 - **Check by hand**: icon appears on start (FR-1.2 AC2); starting a second copy adds no second icon and the second process exits (FR-1.1 AC1).
 
-### S2-T4 – Re-add icons on `TaskbarCreated` (done)
+### S2-T4 – Re-add icons on `TaskbarCreated` (done, 3dfb018)
 - **Files**: `src/main.rs` (window procedure), `src/app.rs` (new, small).
 - **What**:
   - `RegisterWindowMessageW("TaskbarCreated")` once at start; the id is stored with the app state.
@@ -79,7 +79,7 @@ Estimated total is ~650 changed lines, over the 400–500 limit, so the stage sh
 - **Depends on**: S2-T3.
 - **Check by hand**: `taskkill /f /im explorer.exe`, then `start explorer.exe` → the icon returns without user action (FR-1.2 AC1).
 
-### S2-T5 – Context menu and «Выход»
+### S2-T5 – Context menu and «Выход» (done)
 - **Files**: `src/app.rs`, `src/tray.rs`, `src/main.rs`, resource module for UI texts (see Q1).
 - **What**:
   - `MenuCommand` enum with `Exit`; `MenuCommand::from_id(u16) -> Option<MenuCommand>`.

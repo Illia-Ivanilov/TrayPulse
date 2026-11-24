@@ -2,13 +2,17 @@
 
 use crate::error::Error;
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_SETVERSION, NOTIFYICON_VERSION_4,
     NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CopyIcon, DestroyIcon, HICON, IDI_APPLICATION, LoadIconW, WM_APP,
+    AppendMenuW, CopyIcon, CreatePopupMenu, DestroyIcon, DestroyMenu, HICON, HMENU,
+    IDI_APPLICATION, LoadIconW, MF_STRING, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
 };
+use windows::core::PCWSTR;
 
 /// Callback message of all tray icons (FR-1.2).
 pub const WM_TRAY: u32 = WM_APP + 1;
@@ -32,6 +36,51 @@ impl Drop for OwnedIcon {
         unsafe {
             let _ = DestroyIcon(self.0);
         }
+    }
+}
+
+/// Owned popup menu; destroyed on drop.
+pub struct OwnedMenu(HMENU);
+
+impl OwnedMenu {
+    /// Popup menu with one text item per `(command id, text)`.
+    pub fn new(items: &[(u16, &str)]) -> Result<OwnedMenu, Error> {
+        // SAFETY: creates a fresh menu; owned by the wrapper from here on.
+        let menu = OwnedMenu(unsafe { CreatePopupMenu()? });
+        for (id, text) in items {
+            let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+            // SAFETY: valid menu; `wide` is NUL-terminated and the menu copies it.
+            unsafe { AppendMenuW(menu.0, MF_STRING, *id as usize, PCWSTR(wide.as_ptr()))? };
+        }
+        Ok(menu)
+    }
+}
+
+impl Drop for OwnedMenu {
+    fn drop(&mut self) {
+        // SAFETY: the menu is owned and destroyed exactly once.
+        unsafe {
+            let _ = DestroyMenu(self.0);
+        }
+    }
+}
+
+/// Shows the menu at screen point (x, y); the chosen item arrives as `WM_COMMAND`.
+pub fn show_menu(hwnd: HWND, menu: &OwnedMenu, x: i32, y: i32) {
+    // SAFETY: valid window and menu. SetForegroundWindow lets a click outside close the menu;
+    // the WM_NULL post afterwards is required by the TrackPopupMenu remarks.
+    unsafe {
+        let _ = SetForegroundWindow(hwnd);
+        let _ = TrackPopupMenu(
+            menu.0,
+            TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+            x,
+            y,
+            None,
+            hwnd,
+            None,
+        );
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
     }
 }
 
@@ -99,6 +148,17 @@ mod tests {
         drop(icon);
         // SAFETY: the stale handle is only passed to an API that validates it.
         assert!(unsafe { GetIconInfo(raw, &mut info) }.is_err());
+    }
+
+    #[test]
+    fn fr_1_3_owned_menu_destroyed_on_drop() {
+        use windows::Win32::UI::WindowsAndMessaging::IsMenu;
+        let menu = OwnedMenu::new(&[(1, "x")]).expect("menu");
+        let raw = menu.0;
+        // SAFETY: IsMenu validates any handle value.
+        assert!(unsafe { IsMenu(raw) }.as_bool());
+        drop(menu);
+        assert!(!unsafe { IsMenu(raw) }.as_bool());
     }
 
     #[test]
