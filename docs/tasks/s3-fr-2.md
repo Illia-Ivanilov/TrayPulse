@@ -69,8 +69,8 @@ Estimated total is ~670 changed lines, over the 400–500 limit, so the stage sh
 - **Depends on**: S3-T2.
 - **Check by hand**: open the PNGs; digits are centred and not clipped, «100» fits (input for S3-T6).
 
-### S3-T4 – Theme colour from `SystemUsesLightTheme`
-- **Files**: `src/render.rs` (or `src/theme.rs` if render grows past ~300 lines), `Cargo.toml` (feature `Win32_System_Registry`).
+### S3-T4 – Theme colour from `SystemUsesLightTheme` (done)
+- **Files**: `src/theme.rs` (new; render is already past ~300 lines), `src/main.rs` (`mod theme;`), `Cargo.toml` (feature `Win32_System_Registry`).
 - **What**:
   - Pure `text_color(light: Option<u32>) -> u32` (RGB): `Some(0)` or `None` → white, any other value → black.
   - Thin `read_light_theme() -> Option<u32>`: `RegGetValueW(HKEY_CURRENT_USER, "Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", RRF_RT_REG_DWORD, ...)`; any error → `None` (undocumented value, white text). Verify the signature (Context7 shows `RegGetValueW(hkey, subkey, value, flags, pdwtype, pvdata, pcbdata) -> WIN32_ERROR`).

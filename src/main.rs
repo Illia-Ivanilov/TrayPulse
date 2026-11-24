@@ -5,6 +5,7 @@ mod error;
 mod log;
 mod render;
 mod text;
+mod theme;
 mod tray;
 
 use app::{Event, MenuCommand, State};
