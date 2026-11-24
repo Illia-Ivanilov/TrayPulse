@@ -17,3 +17,6 @@ unwrap_used = "deny"
 
 [build-dependencies]
 embed-manifest = "1.5.1"
+
+[dev-dependencies]
+png = "0.18.1"

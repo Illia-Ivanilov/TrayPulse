@@ -187,13 +187,65 @@ pub fn pixels(text: &str, size: i32, color: u32) -> Result<Vec<u32>> {
         .iter()
         .map(|p| p & 0xFF)
         .collect();
-    Ok(to_argb(&gray, color))
+    Ok(to_argb(&center_rows(&gray, size as usize), color))
+}
+
+/// Moves the lit rows so the ink is vertically centred: `DrawTextW` centres the line box, which
+/// leaves digits and especially «–» off-centre.
+pub fn center_rows(gray: &[u32], size: usize) -> Vec<u32> {
+    let lit = |r: &usize| gray[r * size..(r + 1) * size].iter().any(|&g| g != 0);
+    let (Some(top), Some(bottom)) = ((0..size).find(lit), (0..size).rfind(lit)) else {
+        return gray.to_vec();
+    };
+    let shift = (size as isize - 1 - top as isize - bottom as isize).div_euclid(2);
+    let mut out = vec![0; gray.len()];
+    for r in top..=bottom {
+        let dst = (r as isize + shift) as usize;
+        out[dst * size..(dst + 1) * size].copy_from_slice(&gray[r * size..(r + 1) * size]);
+    }
+    out
 }
 
 /// Alpha = brightness, RGB = `color` (0xRRGGBB). Straight (non-premultiplied) alpha.
 pub fn to_argb(gray: &[u32], color: u32) -> Vec<u32> {
     gray.iter()
         .map(|g| ((g & 0xFF) << 24) | (color & 0x00FF_FFFF))
+        .collect()
+}
+
+/// 1 bpp AND mask, WORD-aligned rows: bit 0 (opaque) where alpha > 0, 1 (transparent) elsewhere.
+pub fn and_mask(argb: &[u32], size: usize) -> Vec<u8> {
+    let stride = size.div_ceil(16) * 2;
+    let mut out = vec![0xFFu8; stride * size];
+    for (i, p) in argb.iter().enumerate() {
+        if p >> 24 != 0 {
+            out[(i / size) * stride + (i % size) / 8] &= !(0x80u8 >> (i % size % 8));
+        }
+    }
+    out
+}
+
+/// Opaque composite of icon pixels (straight alpha, 0xAARRGGBB) over the solid colour `bg` (0xRRGGBB).
+#[cfg_attr(not(test), allow(dead_code))] // example only
+pub fn on_background(argb: &[u32], bg: u32) -> Vec<u32> {
+    argb.iter()
+        .map(|p| {
+            let a = p >> 24;
+            let ch = |shift: u32| {
+                let (s, d) = ((p >> shift) & 0xFF, (bg >> shift) & 0xFF);
+                (s * a + d * (255 - a) + 127) / 255
+            };
+            0xFF00_0000 | (ch(16) << 16) | (ch(8) << 8) | ch(0)
+        })
+        .collect()
+}
+
+/// Nearest-neighbour upscale of a `size`x`size` image by an integer `factor`.
+#[cfg_attr(not(test), allow(dead_code))] // example only
+pub fn scale_nearest(pixels: &[u32], size: usize, factor: usize) -> Vec<u32> {
+    let n = size * factor;
+    (0..n * n)
+        .map(|i| pixels[(i / n / factor) * size + (i % n) / factor])
         .collect()
 }
 
@@ -204,9 +256,11 @@ pub fn icon(text: &str, size: i32, color: u32) -> Result<OwnedIcon> {
     let (color_bmp, bits) = dib(size)?;
     // SAFETY: the DIB holds `argb.len()` u32 pixels.
     unsafe { std::ptr::copy_nonoverlapping(argb.as_ptr(), bits, argb.len()) };
-    // The mask is ignored for 32 bpp bitmaps with alpha but must be a valid 1 bpp bitmap.
-    // SAFETY: plain creation; wrapped right away.
-    let mask = unsafe { CreateBitmap(size, size, 1, 1, None) };
+    // Straight alpha, top-down 32 bpp colour DIB plus an initialised AND mask, as in the
+    // "Creating an Alpha Blended Cursor" sample (learn.microsoft.com, menurc/using-cursors).
+    let and = and_mask(&argb, size as usize);
+    // SAFETY: `and` holds `size` rows of WORD-aligned 1 bpp data; CreateBitmap copies it.
+    let mask = unsafe { CreateBitmap(size, size, 1, 1, Some(and.as_ptr().cast())) };
     if mask.is_invalid() {
         return Err(windows::core::Error::from_thread());
     }
@@ -297,6 +351,45 @@ mod tests {
     fn fr_2_ac6_alpha_is_brightness() {
         let out = to_argb(&[0, 255, 128], 0x0012_3456);
         assert_eq!(out, [0x0012_3456, 0xFF12_3456, 0x8012_3456]);
+    }
+
+    #[test]
+    fn fr_2_ac6_ink_is_centered_vertically() {
+        // 1 lit row at the bottom of 4 rows moves to row 1 (rows 0..4, centre between 1 and 2).
+        let mut g = vec![0; 16];
+        g[12..16].fill(255);
+        let out = center_rows(&g, 4);
+        assert_eq!(out[4..8], [255; 4]);
+        assert!(out[12..16].iter().all(|&v| v == 0));
+        assert_eq!(center_rows(&[0; 16], 4), vec![0; 16]);
+    }
+
+    #[test]
+    fn fr_2_ac6_and_mask_marks_transparent_pixels() {
+        // 2x2: opaque, transparent / transparent, opaque; rows padded to 2 bytes with 1s.
+        let m = and_mask(&[0xFF00_0000, 0, 0, 0x0100_0000], 2);
+        assert_eq!(m, [0x7F, 0xFF, 0xBF, 0xFF]);
+    }
+
+    #[test]
+    fn fr_2_ac4_on_background() {
+        let out = on_background(&[0x0011_2233, 0xFFAA_BBCC, 0x80FF_FFFF], 0x0000_0000);
+        assert_eq!(out[0], 0xFF00_0000);
+        assert_eq!(out[1], 0xFFAA_BBCC);
+        assert_eq!(out[2], 0xFF80_8080);
+        assert!(out.iter().all(|p| p >> 24 == 0xFF));
+    }
+
+    #[test]
+    fn fr_2_ac4_scale_nearest() {
+        let src = [1, 2, 3, 4];
+        let out = scale_nearest(&src, 2, 8);
+        assert_eq!(out.len(), 16 * 16);
+        for y in 0..16 {
+            for x in 0..16 {
+                assert_eq!(out[y * 16 + x], src[(y / 8) * 2 + x / 8]);
+            }
+        }
     }
 
     #[test]
