@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "taskmon"
+name = "traypulse"
 version = "0.1.0"

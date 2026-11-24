@@ -17,7 +17,7 @@ A lightweight Windows 10/11 tray monitor in Rust: CPU, RAM, GPU temperature, Blu
 
 ## Stack and layout
 
-Rust (MSVC, edition 2024), single binary crate `taskmon`, official `windows` crate for Win32 and WinRT, static CRT. Main thread: hidden window, message loop, 1 s timer, icons and CPU/RAM/GPU polling. One background thread for Bluetooth, results via `PostMessageW`.
+Rust (MSVC, edition 2024), single binary crate `traypulse`, official `windows` crate for Win32 and WinRT, static CRT. Main thread: hidden window, message loop, 1 s timer, icons and CPU/RAM/GPU polling. One background thread for Bluetooth, results via `PostMessageW`.
 
 ```
 src/main.rs        entry, single instance, window, message loop

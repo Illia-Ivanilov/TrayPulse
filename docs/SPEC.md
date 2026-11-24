@@ -1,6 +1,6 @@
-# taskmon – Specification (v1.0, 2026-11-24)
+# TrayPulse – Specification (v1.0, 2026-11-24)
 
-Working name `taskmon`, can be changed at any time. Source: the original Russian project plan (see git history of this file). UI texts are Russian and quoted below as such.
+Project and crate name: `traypulse` (repository TrayPulse). Source: the original Russian project plan (see git history of this file). UI texts are Russian and quoted below as such.
 
 ## 1. Goal and success criteria
 
@@ -48,7 +48,7 @@ Tests are named after the ID, e.g. `fn fr_5_1_...`. Manual checks cannot be veri
 ### FR-1 Skeleton (stage 2)
 
 #### FR-1.1 Single instance
-A named mutex `Local\taskmon-single-instance`. Acceptance criteria:
+A named mutex `Local\traypulse-single-instance`. Acceptance criteria:
 - AC1: given one copy is running, when a second copy starts, then it exits silently and adds no icon.
 
 #### FR-1.2 Tray icon survives Explorer restart
@@ -123,16 +123,16 @@ All WinRT lives in one background `std::thread` with `RoInitialize(RO_INIT_MULTI
 
 ### FR-8 Settings and autostart (stage 8)
 
-- AC1: `config.rs` struct with `#[serde(default)]`, path `%APPDATA%\taskmon\config.toml` (from the `APPDATA` environment variable). Holds visible icons, device, timer durations.
+- AC1: `config.rs` struct with `#[serde(default)]`, path `%APPDATA%\traypulse\config.toml` (from the `APPDATA` environment variable). Holds visible icons, device, timer durations.
 - AC2: no file gives defaults; a corrupt file is renamed to `config.toml.bad`, defaults are used, the event is logged; out-of-range values (e.g. interval < 500 ms) are clamped.
 - AC3: saved after every menu change through a temp file and `std::fs::rename`. Tests use a temp folder, never the real `APPDATA`: save/load round trip, partial file gets defaults, corrupt file gives defaults, bad values clamped.
-- AC4: autostart writes value `taskmon` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` = quoted `std::env::current_exe()` path via `windows-registry`. The menu checkbox shows the real registry state, not the config.
+- AC4: autostart writes value `traypulse` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` = quoted `std::env::current_exe()` path via `windows-registry`. The menu checkbox shows the real registry state, not the config.
 - AC5 (manual): icon and device choice survive a reboot; autostart toggles from the menu and the program starts after sign-in; a hand-corrupted `config.toml` does not crash the program.
 
 ### FR-9 Release 0.1 (stage 9)
 
 - AC1: exe icon and version resource via `winresource` in `build.rs`.
-- AC2: `.github/workflows/release.yml` on tag `v*`, `windows-latest`: `cargo build --release` and `gh release create` with `taskmon.exe`. `contents: write` only in this workflow.
+- AC2: `.github/workflows/release.yml` on tag `v*`, `windows-latest`: `cargo build --release` and `gh release create` with `traypulse.exe`. `contents: write` only in this workflow.
 - AC3: README with screenshot, install steps, 0.1 limits (Bluetooth LE only, one GPU vendor), the SmartScreen warning, how to pin tray icons.
 - AC4 (manual): the release exe runs in Windows Sandbox; all "MVP is done when" items below are ticked.
 
@@ -142,9 +142,9 @@ No database. Two local files and one registry value:
 
 | Item | Location | Content |
 | --- | --- | --- |
-| Config | `%APPDATA%\taskmon\config.toml` | Visible icons, selected BLE device id, timer durations, polling tunables |
-| Log | `%LOCALAPPDATA%\taskmon\taskmon.log` | Errors, source init failures, ignored values, panics |
-| Autostart | `HKCU\...\Run\taskmon` | Quoted exe path |
+| Config | `%APPDATA%\traypulse\config.toml` | Visible icons, selected BLE device id, timer durations, polling tunables |
+| Log | `%LOCALAPPDATA%\traypulse\traypulse.log` | Errors, source init failures, ignored values, panics |
+| Autostart | `HKCU\...\Run\traypulse` | Quoted exe path |
 
 Nothing leaves the machine. No telemetry.
 
