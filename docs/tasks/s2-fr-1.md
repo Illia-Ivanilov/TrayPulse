@@ -50,7 +50,7 @@ Estimated total is ~650 changed lines, over the 400–500 limit, so the stage sh
 - **Depends on**: S2-T1 (error enum, `windows` dependency).
 - **Check by hand**: after one run, `%LOCALAPPDATA%\taskmon\taskmon.log` exists and has a start line.
 
-### S2-T3 – Hidden window, message loop, static tray icon (done)
+### S2-T3 – Hidden window, message loop, static tray icon (done, 99e9672)
 - **Files**: `src/main.rs` (window class, hidden top-level window, `GetMessageW` loop), `src/tray.rs` (new), `Cargo.toml` (features `Win32_UI_WindowsAndMessaging`, `Win32_UI_Shell`, `Win32_System_LibraryLoader` as needed).
 - **What**:
   - Hidden top-level window (not `HWND_MESSAGE`, see FR-1.2), never shown.
@@ -66,7 +66,7 @@ Estimated total is ~650 changed lines, over the 400–500 limit, so the stage sh
 - **Depends on**: S2-T2.
 - **Check by hand**: icon appears on start (FR-1.2 AC2); starting a second copy adds no second icon and the second process exits (FR-1.1 AC1).
 
-### S2-T4 – Re-add icons on `TaskbarCreated`
+### S2-T4 – Re-add icons on `TaskbarCreated` (done)
 - **Files**: `src/main.rs` (window procedure), `src/app.rs` (new, small).
 - **What**:
   - `RegisterWindowMessageW("TaskbarCreated")` once at start; the id is stored with the app state.
