@@ -37,6 +37,7 @@ Estimated total is ~670 changed lines, over the 400–500 limit, so the stage sh
 - **Depends on**: –
 
 ### S3-T2 – GDI text to `HICON`, leak test (done, 22a8c14)
+- **Note**: the AND mask is initialised from alpha (per the learn.microsoft.com alpha cursor sample) and glyph ink is centred vertically (`center_rows`); both were added in S3-T3 (b9298bc), see `docs/decisions.md`.
 - **Files**: `src/render.rs`, `src/tray.rs` (`OwnedIcon` moves to `render.rs`, see the constraint above; tray imports it).
 - **What**:
   - `render::pixels(text, size, color) -> windows::core::Result<Vec<u32>>`: memory DC, 32-bit top-down `CreateDIBSection` of `size`×`size`, black background, white text with a `CreateFontIndirectW` font (`font_height` / `font_width`, `ANTIALIASED_QUALITY`, not ClearType), centred `DrawTextW`. Then the pure `to_argb(gray: &[u32], color) -> Vec<u32>`: alpha = brightness, RGB = `color`. DC, DIB, font and the previously selected objects are released through small RAII guards on every path.
@@ -51,7 +52,7 @@ Estimated total is ~670 changed lines, over the 400–500 limit, so the stage sh
 - **Covers**: FR-2 AC3, AC6 (drawing and release part).
 - **Depends on**: S3-T1.
 
-### S3-T3 – `cargo run --example dump_icons` (PNG) (done)
+### S3-T3 – `cargo run --example dump_icons` (PNG) (done, b9298bc)
 - **Files**: `examples/dump_icons.rs` (new), `src/render.rs` (two pure helpers), `Cargo.toml` (dev-dependency `png`), `docs/SPEC.md` (AC4 wording).
 - **What**:
   - Pure `on_background(argb: &[u32], bg: u32) -> Vec<u32>`: opaque composite of the icon pixels over a solid colour (straight alpha blend per channel).

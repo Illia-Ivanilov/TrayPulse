@@ -30,7 +30,7 @@ fn write_png(path: &Path, px: &[u32], size: usize) -> Result<(), Box<dyn std::er
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = Path::new("target/icons");
+    let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/target/icons"));
     fs::create_dir_all(dir)?;
     for (text, name) in [
         ("7", "7"),

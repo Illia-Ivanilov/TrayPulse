@@ -5,8 +5,8 @@ use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Gdi::{
     ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateCompatibleDC,
     CreateDIBSection, CreateFontIndirectW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX,
-    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FW_BOLD, HBITMAP, HDC, HGDIOBJ,
-    LOGFONTW, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FW_BOLD, GdiFlush, HBITMAP, HDC,
+    HGDIOBJ, LOGFONTW, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CopyIcon, CreateIconIndirect, DestroyIcon, HICON, ICONINFO, IDI_APPLICATION, LoadIconW,
@@ -21,6 +21,9 @@ const HEIGHT_EIGHTHS_1: i32 = 7;
 const HEIGHT_EIGHTHS_N: i32 = 6;
 /// With 3 or more characters the glyphs are condensed to `size / WIDTH_DIVISOR` average width.
 const WIDTH_DIVISOR: i32 = 3;
+/// Not user tunables; settings arrive at stage 8.
+const FONT_FACE: &str = "Segoe UI";
+const FONT_WEIGHT: i32 = FW_BOLD.0 as i32;
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn format_value(v: Option<u32>) -> String {
@@ -28,7 +31,6 @@ pub fn format_value(v: Option<u32>) -> String {
 }
 
 /// Pixel height of the font for `chars` characters in a `size` px icon.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn font_height(chars: usize, size: i32) -> i32 {
     let eighths = if chars <= 1 {
         HEIGHT_EIGHTHS_1
@@ -39,7 +41,6 @@ pub fn font_height(chars: usize, size: i32) -> i32 {
 }
 
 /// `LOGFONTW.lfWidth` for `chars` characters; 0 means the font's default width.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn font_width(chars: usize, size: i32) -> i32 {
     if chars >= 3 { size / WIDTH_DIVISOR } else { 0 }
 }
@@ -56,6 +57,7 @@ impl OwnedIcon {
         Ok(OwnedIcon(unsafe { CopyIcon(shared)? }))
     }
 
+    /// Raw handle; still owned by `self`.
     pub fn handle(&self) -> HICON {
         self.0
     }
@@ -134,13 +136,13 @@ fn dib(size: i32) -> Result<(Gdi, *mut u32)> {
 pub fn pixels(text: &str, size: i32, color: u32) -> Result<Vec<u32>> {
     let chars = text.chars().count();
     let mut face = [0u16; 32];
-    for (d, s) in face.iter_mut().zip("Segoe UI".encode_utf16()) {
+    for (d, s) in face.iter_mut().zip(FONT_FACE.encode_utf16()) {
         *d = s;
     }
     let logfont = LOGFONTW {
         lfHeight: -font_height(chars, size),
         lfWidth: font_width(chars, size),
-        lfWeight: FW_BOLD.0 as i32,
+        lfWeight: FONT_WEIGHT,
         lfCharSet: DEFAULT_CHARSET,
         lfQuality: ANTIALIASED_QUALITY,
         lfFaceName: face,
@@ -181,6 +183,10 @@ pub fn pixels(text: &str, size: i32, color: u32) -> Result<Vec<u32>> {
             &mut rect,
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
+    }
+    // SAFETY: flushes GDI's batch so the DIB bits are final before we read them.
+    unsafe {
+        let _ = GdiFlush();
     }
     // SAFETY: as above; white on black, so each channel equals the brightness.
     let gray: Vec<u32> = unsafe { std::slice::from_raw_parts(bits, n) }
@@ -354,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn fr_2_ac6_ink_is_centered_vertically() {
+    fn fr_2_ink_centered_vertically() {
         // 1 lit row at the bottom of 4 rows moves to row 1 (rows 0..4, centre between 1 and 2).
         let mut g = vec![0; 16];
         g[12..16].fill(255);
