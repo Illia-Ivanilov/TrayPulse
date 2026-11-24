@@ -1,14 +1,34 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app;
 mod error;
 mod log;
+mod text;
+mod tray;
 
+use app::{Event, MenuCommand, State};
 use error::Error;
+use std::cell::RefCell;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::core::PCWSTR;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+    MSG, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, WINDOW_EX_STYLE, WM_DESTROY,
+    WNDCLASSW, WS_OVERLAPPED,
+};
+use windows::core::{PCWSTR, w};
 
 const SINGLE_INSTANCE_NAME: &str = r"Local\taskmon-single-instance";
+
+/// `uID` of every tray icon; later stages add entries.
+const ICON_IDS: [u32; 1] = [1];
+
+thread_local! {
+    /// Set once before the message loop; the window procedure runs on this thread only.
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
 
 /// Holds the named mutex; released on drop.
 struct SingleInstance(HANDLE);
@@ -36,10 +56,114 @@ impl Drop for SingleInstance {
     }
 }
 
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let event = STATE.with_borrow(|s| {
+        s.as_ref()
+            .and_then(|s| app::classify(msg, wparam, lparam, s.taskbar_created))
+    });
+    match event {
+        Some(Event::TaskbarCreated) => {
+            STATE.with_borrow(|s| {
+                if let Some(s) = s {
+                    for id in ICON_IDS {
+                        if let Err(e) = tray::add(hwnd, id, &s.icon, text::TRAY_TIP) {
+                            log::log("ERROR", &e.to_string());
+                        }
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        Some(Event::ShowMenu { x, y }) => {
+            let items = [(MenuCommand::Exit.id(), text::MENU_EXIT)];
+            match tray::OwnedMenu::new(&items) {
+                Ok(menu) => tray::show_menu(hwnd, &menu, x, y),
+                Err(e) => log::log("ERROR", &e.to_string()),
+            }
+            return LRESULT(0);
+        }
+        Some(Event::Command(MenuCommand::Exit)) => {
+            // WM_DESTROY below deletes every icon (NIM_DELETE) and ends the loop.
+            // SAFETY: destroys our own window from its own thread.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+            return LRESULT(0);
+        }
+        None => {}
+    }
+    if msg == WM_DESTROY {
+        for id in ICON_IDS {
+            tray::delete(hwnd, id);
+        }
+        // SAFETY: plain Win32 call on the UI thread.
+        unsafe { PostQuitMessage(0) };
+        return LRESULT(0);
+    }
+    // SAFETY: forwards the arguments received from the system unchanged.
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+/// Hidden top-level window (not HWND_MESSAGE: those miss the `TaskbarCreated` broadcast).
+fn create_window() -> Result<HWND, Error> {
+    // SAFETY: plain Win32 calls; the class name is a static NUL-terminated string.
+    unsafe {
+        let instance = GetModuleHandleW(None)?.into();
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: instance,
+            lpszClassName: w!("taskmon-window"),
+            ..Default::default()
+        };
+        if RegisterClassW(&class) == 0 {
+            return Err(windows::core::Error::from_thread().into());
+        }
+        Ok(CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            class.lpszClassName,
+            PCWSTR::null(),
+            WS_OVERLAPPED,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            None,
+            None,
+            Some(instance),
+            None,
+        )?)
+    }
+}
+
 fn run() -> Result<(), Error> {
     let Some(_guard) = SingleInstance::acquire(SINGLE_INSTANCE_NAME)? else {
         return Ok(());
     };
+    let hwnd = create_window()?;
+    let icon = tray::OwnedIcon::stock()?;
+    for id in ICON_IDS {
+        // A failed add is not fatal: TaskbarCreated re-adds the icons.
+        if let Err(e) = tray::add(hwnd, id, &icon, text::TRAY_TIP) {
+            log::log("ERROR", &e.to_string());
+        }
+    }
+    // SAFETY: static NUL-terminated name.
+    let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    STATE.set(Some(State {
+        taskbar_created,
+        icon,
+    }));
+    let mut msg = MSG::default();
+    // SAFETY: standard message loop; `msg` is a valid out pointer. Returns 0 on WM_QUIT, -1 on error.
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
+        // SAFETY: `msg` was filled by GetMessageW.
+        unsafe { DispatchMessageW(&msg) };
+    }
     Ok(())
 }
 
