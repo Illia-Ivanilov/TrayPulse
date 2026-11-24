@@ -8,3 +8,5 @@ One line each: date – decision – reason.
 2026-11-24 – Stages are numbered 1–9 as in the plan; stage 1 is manual, `/run-stage` starts at 2 – keeps task IDs `S2-T1` aligned with the plan.
 2026-11-24 – Russian UI texts are `const` strings in `src/text.rs` (Q1 option a) – no rc compiler step, compile-time checked.
 2026-11-24 – A failed `tray::add` at start is logged, not fatal – `TaskbarCreated` re-adds the icons; a start without an icon is better than no process.
+2026-11-24 – `NO_VALUE` («–») stays in `src/render.rs`, not `text.rs` – `render.rs` is compiled alone into `examples/dump_icons.rs` via `#[path]` and cannot import `crate::text`; a re-export in `text.rs` would be an unused import until stage 4.
+2026-11-24 – `render::center_rows` centres the lit rows vertically after drawing (added in S3-T3 together with the AND-mask fix) – `DrawTextW` centres the line box, so digits and «–» sat off-centre.
