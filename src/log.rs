@@ -11,6 +11,8 @@ fn default_path() -> Option<PathBuf> {
 }
 
 fn format_line(t: &SYSTEMTIME, level: &str, msg: &str) -> String {
+    // One entry per line: line breaks in the message would forge extra entries.
+    let msg = msg.replace(['\r', '\n'], " ");
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02} {level} {msg}",
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
@@ -75,6 +77,12 @@ mod tests {
             format_line(&t, "INFO", "started"),
             "2026-03-07 04:05:09 INFO started"
         );
+    }
+
+    #[test]
+    fn log_format_line_replaces_line_breaks() {
+        let line = format_line(&SYSTEMTIME::default(), "INFO", "a\r\nb\nc");
+        assert!(line.ends_with("INFO a  b c") && !line.contains(['\r', '\n']));
     }
 
     #[test]

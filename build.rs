@@ -9,7 +9,7 @@ fn main() {
                 .requested_execution_level(ExecutionLevel::AsInvoker),
         )
     {
-        println!("cargo:warning=unable to embed manifest: {e}");
+        panic!("unable to embed manifest: {e}");
     }
     println!("cargo:rerun-if-changed=build.rs");
 }

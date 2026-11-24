@@ -31,7 +31,7 @@ Estimated total is ~650 changed lines, over the 400–500 limit, so the stage sh
 - **Depends on**: –
 - **Check by hand**: Task Manager → Details → "DPI awareness" column shows "Per-monitor (v2)"; the exe starts without a UAC prompt.
 
-### S2-T2 – File logger and panic hook
+### S2-T2 – File logger and panic hook (done, b323e1c)
 - **Files**: `src/log.rs` (new), `src/main.rs`, `Cargo.toml` (one more `windows` feature for `GetLocalTime` if used).
 - **What**:
   - Log file `%LOCALAPPDATA%\taskmon\taskmon.log` (path from the `LOCALAPPDATA` environment variable); directory created if missing; lines appended.

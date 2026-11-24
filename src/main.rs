@@ -8,7 +8,7 @@ use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::core::PCWSTR;
 
-const SINGLE_INSTANCE_NAME: &str = "Local\taskmon-single-instance";
+const SINGLE_INSTANCE_NAME: &str = r"Local\taskmon-single-instance";
 
 /// Holds the named mutex; released on drop.
 struct SingleInstance(HANDLE);
@@ -56,7 +56,7 @@ mod tests {
     use super::*;
 
     fn name(test: &str) -> String {
-        format!("Local\taskmon-test-{}-{test}", std::process::id())
+        format!(r"Local\taskmon-test-{}-{test}", std::process::id())
     }
 
     #[test]
@@ -65,6 +65,11 @@ mod tests {
         let first = SingleInstance::acquire(&n).expect("acquire");
         assert!(first.is_some());
         assert!(SingleInstance::acquire(&n).expect("acquire").is_none());
+    }
+
+    #[test]
+    fn fr_1_1_mutex_name_has_backslash_and_no_tab() {
+        assert!(SINGLE_INSTANCE_NAME.contains('\\') && !SINGLE_INSTANCE_NAME.contains('\t'));
     }
 
     #[test]
