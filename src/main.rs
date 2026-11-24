@@ -3,6 +3,7 @@
 mod app;
 mod error;
 mod log;
+mod render;
 mod text;
 mod tray;
 
