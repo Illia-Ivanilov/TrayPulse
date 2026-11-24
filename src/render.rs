@@ -1,16 +1,14 @@
 //! Text to icon: pure formatting and sizing plus GDI drawing. Self-contained (only `std` and
 //! `windows`) because it is also compiled into `examples/dump_icons.rs`; no `crate::` imports here.
 
-use windows::Win32::Foundation::{COLORREF, RECT};
+use windows::Win32::Foundation::{COLORREF, E_INVALIDARG, RECT};
 use windows::Win32::Graphics::Gdi::{
     ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateCompatibleDC,
     CreateDIBSection, CreateFontIndirectW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX,
     DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FW_BOLD, GdiFlush, HBITMAP, HDC,
     HGDIOBJ, LOGFONTW, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    CopyIcon, CreateIconIndirect, DestroyIcon, HICON, ICONINFO, IDI_APPLICATION, LoadIconW,
-};
+use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO};
 use windows::core::Result;
 
 /// Shown when a source has no value. Kept here (not in `text.rs`) so the example can compile this file alone.
@@ -25,7 +23,6 @@ const WIDTH_DIVISOR: i32 = 3;
 const FONT_FACE: &str = "Segoe UI";
 const FONT_WEIGHT: i32 = FW_BOLD.0 as i32;
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn format_value(v: Option<u32>) -> String {
     v.map_or_else(|| NO_VALUE.to_string(), |n| n.to_string())
 }
@@ -49,14 +46,6 @@ pub fn font_width(chars: usize, size: i32) -> i32 {
 pub struct OwnedIcon(HICON);
 
 impl OwnedIcon {
-    /// Owned copy of the stock application icon (a shared `LoadIconW` handle must not be destroyed).
-    pub fn stock() -> Result<OwnedIcon> {
-        // SAFETY: loads a shared system icon; the copy below is the one we own.
-        let shared = unsafe { LoadIconW(None, IDI_APPLICATION)? };
-        // SAFETY: `shared` is a valid icon handle.
-        Ok(OwnedIcon(unsafe { CopyIcon(shared)? }))
-    }
-
     /// Raw handle; still owned by `self`.
     pub fn handle(&self) -> HICON {
         self.0
@@ -134,6 +123,9 @@ fn dib(size: i32) -> Result<(Gdi, *mut u32)> {
 /// ARGB pixels (row-major, `size`x`size`) of `text` in `color` (0xRRGGBB), alpha = brightness.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn pixels(text: &str, size: i32, color: u32) -> Result<Vec<u32>> {
+    if size <= 0 {
+        return Err(E_INVALIDARG.into());
+    }
     let chars = text.chars().count();
     let mut face = [0u16; 32];
     for (d, s) in face.iter_mut().zip(FONT_FACE.encode_utf16()) {
@@ -282,20 +274,21 @@ pub fn icon(text: &str, size: i32, color: u32) -> Result<OwnedIcon> {
     Ok(OwnedIcon(unsafe { CreateIconIndirect(&info)? }))
 }
 
+/// GDI tests share one process (the leak test counts process-wide objects), so they take this lock.
+#[cfg(test)]
+pub fn gdi_lock() -> std::sync::MutexGuard<'static, ()> {
+    static GDI_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GDI_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
     use windows::Win32::Graphics::Gdi::{BITMAP, GetObjectW};
     use windows::Win32::System::Threading::{GR_GDIOBJECTS, GetCurrentProcess, GetGuiResources};
     use windows::Win32::UI::WindowsAndMessaging::GetIconInfo;
 
-    /// GDI tests share one process; the leak test counts process-wide objects.
-    static GDI_LOCK: Mutex<()> = Mutex::new(());
-
-    fn lock() -> std::sync::MutexGuard<'static, ()> {
-        GDI_LOCK.lock().unwrap_or_else(|e| e.into_inner())
-    }
+    use super::gdi_lock as lock;
 
     fn free_info(info: &ICONINFO) {
         // SAFETY: bitmaps returned by GetIconInfo belong to the caller.
@@ -308,7 +301,7 @@ mod tests {
     #[test]
     fn fr_1_2_owned_icon_destroyed_on_drop() {
         let _g = lock();
-        let icon = OwnedIcon::stock().expect("stock icon");
+        let icon = icon("1", 16, 0xFF_FFFF).expect("icon");
         let raw = icon.handle();
         let mut info = ICONINFO::default();
         // SAFETY: valid handle, valid out pointer.
@@ -396,6 +389,12 @@ mod tests {
                 assert_eq!(out[y * 16 + x], src[(y / 8) * 2 + x / 8]);
             }
         }
+    }
+
+    #[test]
+    fn fr_2_ac6_non_positive_size_is_rejected() {
+        assert!(pixels("1", 0, 0xFF_FFFF).is_err());
+        assert!(icon("1", -1, 0xFF_FFFF).is_err());
     }
 
     #[test]

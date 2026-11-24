@@ -5,6 +5,7 @@ mod error;
 mod log;
 mod render;
 mod text;
+mod theme;
 mod tray;
 
 use app::{Event, MenuCommand, State};
@@ -57,6 +58,16 @@ impl Drop for SingleInstance {
     }
 }
 
+/// Runs `f` on the state taken out of `STATE`, then puts it back. Nothing stays borrowed during
+/// `f`, so a message dispatched while `Shell_NotifyIconW` waits for Explorer re-enters `wnd_proc`
+/// safely: it sees no state and is ignored (the next settings change redraws).
+fn with_state(f: impl FnOnce(&mut State)) {
+    if let Some(mut s) = STATE.take() {
+        f(&mut s);
+        STATE.set(Some(s));
+    }
+}
+
 unsafe extern "system" fn wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -69,13 +80,13 @@ unsafe extern "system" fn wnd_proc(
     });
     match event {
         Some(Event::TaskbarCreated) => {
-            STATE.with_borrow(|s| {
-                if let Some(s) = s {
-                    for id in ICON_IDS {
-                        if let Err(e) = tray::add(hwnd, id, &s.icon, text::TRAY_TIP) {
-                            log::log("ERROR", &e.to_string());
-                        }
-                    }
+            with_state(|s| s.readd(hwnd, &ICON_IDS, text::TRAY_TIP));
+            return LRESULT(0);
+        }
+        Some(Event::StyleChanged) => {
+            with_state(|s| {
+                if let Err(e) = s.restyle(hwnd, &ICON_IDS) {
+                    log::log("ERROR", &e.to_string());
                 }
             });
             return LRESULT(0);
@@ -146,19 +157,16 @@ fn run() -> Result<(), Error> {
         return Ok(());
     };
     let hwnd = create_window()?;
-    let icon = render::OwnedIcon::stock()?;
+    // SAFETY: static NUL-terminated name.
+    let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    let state = State::new(taskbar_created)?;
     for id in ICON_IDS {
         // A failed add is not fatal: TaskbarCreated re-adds the icons.
-        if let Err(e) = tray::add(hwnd, id, &icon, text::TRAY_TIP) {
+        if let Err(e) = tray::add(hwnd, id, &state.icon, text::TRAY_TIP) {
             log::log("ERROR", &e.to_string());
         }
     }
-    // SAFETY: static NUL-terminated name.
-    let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-    STATE.set(Some(State {
-        taskbar_created,
-        icon,
-    }));
+    STATE.set(Some(state));
     let mut msg = MSG::default();
     // SAFETY: standard message loop; `msg` is a valid out pointer. Returns 0 on WM_QUIT, -1 on error.
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {

@@ -13,3 +13,5 @@ Problem: how to show «100» on a tray icon (stage 3, FR-2): a narrow font for t
 Options: narrow font keeps the exact value but may be unreadable at 100% scale; «99» is always readable but loses information.
 Recommendation: try the narrow font first with `--dump-icons`, fall back to «99» if unreadable at 100% scale.
 What is blocked: nothing before stage 3; decide there and record it in `docs/decisions.md`.
+
+Status of the «100» question (2026-11-24): DEFERRED to stage 4, not closed. Dumps: at 24 and 32 px «100» reads well; at 16 px three glyphs are 5 px wide each, the zeros have a grey middle and the «1» is pressed to the left edge. Decision criterion: readability at 100% scale (16 px) with live values in the tray; if unreadable, clamp to «99» (`format_value` and the AC1 test change together).
