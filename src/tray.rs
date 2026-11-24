@@ -4,8 +4,8 @@ use crate::error::Error;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_SETVERSION, NOTIFYICON_VERSION_4,
-    NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_SETVERSION,
+    NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CopyIcon, CreatePopupMenu, DestroyIcon, DestroyMenu, HICON, HMENU,
@@ -105,7 +105,7 @@ fn data(hwnd: HWND, id: u32) -> NOTIFYICONDATAW {
 /// Adds the icon and switches it to `NOTIFYICON_VERSION_4`.
 pub fn add(hwnd: HWND, id: u32, icon: &OwnedIcon, tip: &str) -> Result<(), Error> {
     let mut nid = data(hwnd, id);
-    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     nid.uCallbackMessage = WM_TRAY;
     nid.hIcon = icon.0;
     nid.szTip = copy_tip(tip);
@@ -113,7 +113,11 @@ pub fn add(hwnd: HWND, id: u32, icon: &OwnedIcon, tip: &str) -> Result<(), Error
     unsafe {
         Shell_NotifyIconW(NIM_ADD, &nid).ok()?;
         nid.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-        Shell_NotifyIconW(NIM_SETVERSION, &nid).ok()?;
+        if let Err(e) = Shell_NotifyIconW(NIM_SETVERSION, &nid).ok() {
+            // Do not leave a version-0 icon behind.
+            let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+            return Err(e.into());
+        }
     }
     Ok(())
 }
@@ -158,6 +162,7 @@ mod tests {
         // SAFETY: IsMenu validates any handle value.
         assert!(unsafe { IsMenu(raw) }.as_bool());
         drop(menu);
+        // SAFETY: IsMenu validates any handle value.
         assert!(!unsafe { IsMenu(raw) }.as_bool());
     }
 

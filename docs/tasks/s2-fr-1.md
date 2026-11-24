@@ -79,7 +79,7 @@ Estimated total is ~650 changed lines, over the 400–500 limit, so the stage sh
 - **Depends on**: S2-T3.
 - **Check by hand**: `taskkill /f /im explorer.exe`, then `start explorer.exe` → the icon returns without user action (FR-1.2 AC1).
 
-### S2-T5 – Context menu and «Выход» (done)
+### S2-T5 – Context menu and «Выход» (done, 6fd6cef)
 - **Files**: `src/app.rs`, `src/tray.rs`, `src/main.rs`, resource module for UI texts (see Q1).
 - **What**:
   - `MenuCommand` enum with `Exit`; `MenuCommand::from_id(u16) -> Option<MenuCommand>`.

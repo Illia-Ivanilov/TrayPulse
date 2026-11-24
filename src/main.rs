@@ -147,7 +147,10 @@ fn run() -> Result<(), Error> {
     let hwnd = create_window()?;
     let icon = tray::OwnedIcon::stock()?;
     for id in ICON_IDS {
-        tray::add(hwnd, id, &icon, text::TRAY_TIP)?;
+        // A failed add is not fatal: TaskbarCreated re-adds the icons.
+        if let Err(e) = tray::add(hwnd, id, &icon, text::TRAY_TIP) {
+            log::log("ERROR", &e.to_string());
+        }
     }
     // SAFETY: static NUL-terminated name.
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
