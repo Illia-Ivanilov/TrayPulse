@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod error;
+mod log;
 
 use error::Error;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
@@ -43,8 +44,11 @@ fn run() -> Result<(), Error> {
 }
 
 fn main() {
-    // Logging of the error arrives with S2-T2.
-    let _ = run();
+    log::install_panic_hook();
+    log::log("INFO", "start");
+    if let Err(e) = run() {
+        log::log("ERROR", &e.to_string());
+    }
 }
 
 #[cfg(test)]

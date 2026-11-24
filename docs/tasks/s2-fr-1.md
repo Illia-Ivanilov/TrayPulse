@@ -16,7 +16,7 @@ Estimated total is ~650 changed lines, over the 400–500 limit, so the stage sh
 
 ## Tasks
 
-### S2-T1 – Single instance, manifest, error enum
+### S2-T1 – Single instance, manifest, error enum (done, 092e48a)
 - **Files**: `Cargo.toml` (dependency `windows` with only the needed features, e.g. `Win32_Foundation`, `Win32_System_Threading`; build-dependency `embed-manifest`), `build.rs` (new), `src/error.rs` (new), `src/main.rs`.
 - **What**:
   - `build.rs` embeds a manifest with PerMonitorV2 DPI awareness and `asInvoker` via `embed-manifest`.
