@@ -69,12 +69,15 @@ pub struct Style {
     pub color: u32,
 }
 
+/// Used when the system reports a non-positive small-icon size.
+const FALLBACK_ICON_SIZE: i32 = 16;
+
 /// Small-icon size at the system DPI (per spec) and the colour for the current theme.
 pub fn current_style() -> Style {
     // SAFETY: plain queries without arguments or pointers.
     let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
     Style {
-        size,
+        size: if size > 0 { size } else { FALLBACK_ICON_SIZE },
         color: theme::text_color(theme::read_light_theme()),
     }
 }
@@ -116,26 +119,43 @@ impl State {
 
     /// Re-reads the style and redraws the icon in place (`NIM_MODIFY`) only if it changed.
     pub fn restyle(&mut self, hwnd: HWND, ids: &[u32]) -> Result<(), Error> {
-        let style = current_style();
+        self.restyle_to(current_style(), |icon| {
+            // try_for_each stops at the first failing id; the rest are re-added on TaskbarCreated.
+            ids.iter().try_for_each(|&id| tray::modify(hwnd, id, icon))
+        })
+    }
+
+    /// Switches to `style`; does nothing (no `apply`, same icon) if it equals the current one.
+    pub fn restyle_to(
+        &mut self,
+        style: Style,
+        apply: impl FnOnce(&OwnedIcon) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         if style == self.style {
             return Ok(());
         }
         let new = render::icon(&self.text, style.size, style.color)?;
         self.style = style;
-        replace_icon(&mut self.icon, new, |icon| {
-            ids.iter().try_for_each(|&id| tray::modify(hwnd, id, icon))
-        });
+        replace_icon(&mut self.icon, new, apply);
         Ok(())
     }
 
-    /// Explorer restarted: redraw with the current style and add every icon again.
-    pub fn readd(&mut self, hwnd: HWND, ids: &[u32], tip: &str) -> Result<(), Error> {
-        self.style = current_style();
-        self.icon = render::icon(&self.text, self.style.size, self.style.color)?;
-        for &id in ids {
-            tray::add(hwnd, id, &self.icon, tip)?;
+    /// Explorer restarted: redraw with the current style and add every icon again. A failed
+    /// redraw keeps the old icon and style; each failed add is logged on its own.
+    pub fn readd(&mut self, hwnd: HWND, ids: &[u32], tip: &str) {
+        let style = current_style();
+        match render::icon(&self.text, style.size, style.color) {
+            Ok(icon) => {
+                self.style = style;
+                self.icon = icon;
+            }
+            Err(e) => log::log("ERROR", &e.to_string()),
         }
-        Ok(())
+        for &id in ids {
+            if let Err(e) = tray::add(hwnd, id, &self.icon, tip) {
+                log::log("ERROR", &e.to_string());
+            }
+        }
     }
 }
 
@@ -223,6 +243,36 @@ mod tests {
         });
         assert!(!valid(old));
         assert!(valid(slot.handle()));
+    }
+
+    #[test]
+    fn fr_2_ac5_restyle_only_when_style_differs() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(0).expect("state");
+        let before = state.icon.handle();
+        let same = state.style;
+        let mut calls = 0;
+        state
+            .restyle_to(same, |_| {
+                calls += 1;
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(calls, 0);
+        assert_eq!(state.icon.handle(), before);
+        let other = Style {
+            color: same.color ^ 0xFF_FFFF,
+            ..same
+        };
+        state
+            .restyle_to(other, |_| {
+                calls += 1;
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(calls, 1);
+        assert_eq!(state.style, other);
+        assert_ne!(state.icon.handle(), before);
     }
 
     #[test]

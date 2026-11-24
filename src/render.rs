@@ -1,7 +1,7 @@
 //! Text to icon: pure formatting and sizing plus GDI drawing. Self-contained (only `std` and
 //! `windows`) because it is also compiled into `examples/dump_icons.rs`; no `crate::` imports here.
 
-use windows::Win32::Foundation::{COLORREF, RECT};
+use windows::Win32::Foundation::{COLORREF, E_INVALIDARG, RECT};
 use windows::Win32::Graphics::Gdi::{
     ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateCompatibleDC,
     CreateDIBSection, CreateFontIndirectW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX,
@@ -123,6 +123,9 @@ fn dib(size: i32) -> Result<(Gdi, *mut u32)> {
 /// ARGB pixels (row-major, `size`x`size`) of `text` in `color` (0xRRGGBB), alpha = brightness.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn pixels(text: &str, size: i32, color: u32) -> Result<Vec<u32>> {
+    if size <= 0 {
+        return Err(E_INVALIDARG.into());
+    }
     let chars = text.chars().count();
     let mut face = [0u16; 32];
     for (d, s) in face.iter_mut().zip(FONT_FACE.encode_utf16()) {
@@ -386,6 +389,12 @@ mod tests {
                 assert_eq!(out[y * 16 + x], src[(y / 8) * 2 + x / 8]);
             }
         }
+    }
+
+    #[test]
+    fn fr_2_ac6_non_positive_size_is_rejected() {
+        assert!(pixels("1", 0, 0xFF_FFFF).is_err());
+        assert!(icon("1", -1, 0xFF_FFFF).is_err());
     }
 
     #[test]

@@ -98,7 +98,7 @@ Estimated total is ~670 changed lines, over the 400–500 limit, so the stage sh
 - **Depends on**: S3-T2, S3-T4.
 - **Check by hand**: «–» is shown instead of the stock icon; switching Settings → Personalization → Colors → "Choose your Windows mode" between light and dark recolours it without restart; changing scale (100/150/200%) and restarting Explorer gives a sharp icon of the right size; after `taskkill /f /im explorer.exe` + `start explorer.exe` the drawn icon returns.
 
-### S3-T6 – Resolve «100», manual readability check (AC8, NFR-4) (done, decision deferred to stage 4)
+### S3-T6 – Resolve «100», manual readability check (AC8, NFR-4) (decision deferred, manual checks pending)
 - **Files**: `docs/decisions.md`, `docs/questions.md` (mark the «100» question resolved), and only if «100» is unreadable: `src/render.rs` (`format_value` clamps to «99») plus the updated `fr_2_ac1_format_value` expectation (spec AC1 still lists 100 as a tested input).
 - **What**: the user judges the `dump_icons` output and the live tray; the decision (narrow «100» or «99») is written to `docs/decisions.md`.
 - **Tests**: none new unless the clamp is chosen (then the AC1 test changes in the same commit).

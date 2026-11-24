@@ -58,6 +58,16 @@ impl Drop for SingleInstance {
     }
 }
 
+/// Runs `f` on the state taken out of `STATE`, then puts it back. Nothing stays borrowed during
+/// `f`, so a message dispatched while `Shell_NotifyIconW` waits for Explorer re-enters `wnd_proc`
+/// safely: it sees no state and is ignored (the next settings change redraws).
+fn with_state(f: impl FnOnce(&mut State)) {
+    if let Some(mut s) = STATE.take() {
+        f(&mut s);
+        STATE.set(Some(s));
+    }
+}
+
 unsafe extern "system" fn wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -70,16 +80,12 @@ unsafe extern "system" fn wnd_proc(
     });
     match event {
         Some(Event::TaskbarCreated) => {
-            STATE.with_borrow_mut(|s| {
-                if let Some(Err(e)) = s.as_mut().map(|s| s.readd(hwnd, &ICON_IDS, text::TRAY_TIP)) {
-                    log::log("ERROR", &e.to_string());
-                }
-            });
+            with_state(|s| s.readd(hwnd, &ICON_IDS, text::TRAY_TIP));
             return LRESULT(0);
         }
         Some(Event::StyleChanged) => {
-            STATE.with_borrow_mut(|s| {
-                if let Some(Err(e)) = s.as_mut().map(|s| s.restyle(hwnd, &ICON_IDS)) {
+            with_state(|s| {
+                if let Err(e) = s.restyle(hwnd, &ICON_IDS) {
                     log::log("ERROR", &e.to_string());
                 }
             });
