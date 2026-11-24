@@ -12,7 +12,7 @@ Subagents are in `.claude/agents/`. Rules from `CLAUDE.md` always apply. Never s
 
 ## 0. Preconditions
 
-- `git status` must be clean and the current branch must be `main` (or the target's own `feat/*` branch). Otherwise stop and tell the user.
+- `git status` must be clean and the current branch must be `develop` (or the target's own `feat/*` branch). Otherwise stop and tell the user.
 - Read the target in `docs/SPEC.md` (stage row in the Stages section, or the requirement with its acceptance criteria) and the sections it points to. Do not work from memory of the spec.
 - Task file: `docs/tasks/s<stage>-<slug>.md` (stage) or `docs/tasks/s<stage>-<id>.md` (requirement, e.g. `s5-fr-4-3.md`).
 
@@ -25,7 +25,7 @@ Subagents are in `.claude/agents/`. Rules from `CLAUDE.md` always apply. Never s
 
 ## 2. Branch
 
-- Create the branch from fresh `main`: `feat/<id>-<slug>` for a requirement (e.g. `feat/fr-4-3-search`). For a stage without a single requirement (e.g. stage 0) use `chore/s<stage>-<slug>`.
+- Create the branch from fresh `develop` (`git pull` first): `feat/<id>-<slug>` for a requirement (e.g. `feat/fr-4-3-search`). For a stage without a single requirement (e.g. stage 0) use `chore/s<stage>-<slug>`.
 - One branch per requirement or complete part of it. Keep the MR under about 400–500 changed lines: if the plan is bigger, propose splitting it into several branches and ask the user.
 
 ## 3. Task loop (repeat for each task in order, respecting dependencies)
@@ -49,7 +49,7 @@ Stop and ask the user, instead of choosing silently, when: the spec is unclear o
 
 - Run the checks (or the `prepare-mr` skill). Do not rebase; merging is a normal merge commit done by a human.
 - Output a report: what was done per task, tests run, open questions, MR title and description (what, why, requirement/task ids, how tested; reference the acceptance criteria).
-- Do not push, open the MR or merge unless the user explicitly asks. Never push to `main`.
+- Do not push, open the MR or merge unless the user explicitly asks. Never push to `develop` or `main`; MRs target `develop`.
 - When the whole stage is complete (all requirements of the stage merged), remind the user to check the transition criterion from the spec Stages section and add a CHANGELOG entry.
 
 ## Rules

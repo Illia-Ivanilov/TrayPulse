@@ -69,9 +69,10 @@ Small decisions that do not need approval go to `docs/decisions.md` (date, decis
 
 ## Git
 
-`main` must always build and pass the check command · `feat/<id>-<slug>` short branches from fresh `main` (e.g. `feat/fr-4-3-search`), one per requirement or a complete part of it; `chore/<slug>` for setup work.
-One commit per atomic task, Conventional Commits: `feat(search): tsvector migration`.
-One MR/PR per branch into `main`, ideally under 400–500 changed lines, regular merge commit; do not rebase. Push only to your own branch; never to `main`; never force-push shared branches. Merges are done by humans.
+Two long-lived branches: `develop` is the integration branch, `main` holds releases only (humans merge `develop` into `main` and tag `v*`). Both must always build and pass the check command.
+`feat/<id>-<slug>` short branches from fresh `develop` (e.g. `feat/fr-4-3-cpu-usage`), one per requirement or a complete part of it; `chore/<slug>` for setup work.
+One commit per atomic task, Conventional Commits: `feat(cpu): usage from GetSystemTimes`.
+One MR/PR per branch into `develop`, ideally under 400–500 changed lines, regular merge commit; do not rebase. Push only to your own branch; never to `develop` or `main`; never force-push shared branches. Merges are done by humans.
 
 ## Tools
 

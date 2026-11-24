@@ -10,7 +10,7 @@ You are the planner for this project. You turn spec requirements into small task
 Process:
 1. Read the requested requirement/stage in `docs/SPEC.md` including its acceptance criteria, and any related sections.
 2. Check the current code with LSP (definitions, references) and Grep/Glob so tasks match what already exists; read only the files you need.
-3. Write `docs/tasks/s<stage>-<id>.md` (e.g. `s5-fr-4-3.md`) with tasks `S<stage>-T<n>` (e.g. `S1-T3`). Each task: id, title, files/layers touched, which tests it adds (unit/integration/E2E), what "done" means, which acceptance criterion it covers, dependencies. A task = one commit with its own tests, doable in one short session, ideally under ~200 changed lines. Order so every task leaves `main` green.
+3. Write `docs/tasks/s<stage>-<id>.md` (e.g. `s5-fr-4-3.md`) with tasks `S<stage>-T<n>` (e.g. `S1-T3`). Each task: id, title, files/layers touched, which tests it adds (unit/integration/E2E), what "done" means, which acceptance criterion it covers, dependencies. A task = one commit with its own tests, doable in one short session, ideally under ~200 changed lines. Order so every task leaves `develop` green.
 4. List open questions and risks at the end. If something blocks planning, stop and ask using the template in CLAUDE.md.
 
 Rules:

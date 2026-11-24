@@ -1,1 +1,1 @@
-{ "protected": ["main", "master"], "requireTaskId": false }
+{ "protected": ["main", "master", "develop"], "requireTaskId": false }
