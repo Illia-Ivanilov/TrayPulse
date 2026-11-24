@@ -1,6 +1,7 @@
 //! Thin wrappers over `Shell_NotifyIconW` and icon handles.
 
 use crate::error::Error;
+use crate::render::OwnedIcon;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Shell::{
@@ -8,36 +9,13 @@ use windows::Win32::UI::Shell::{
     NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CopyIcon, CreatePopupMenu, DestroyIcon, DestroyMenu, HICON, HMENU,
-    IDI_APPLICATION, LoadIconW, MF_STRING, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_STRING, PostMessageW, SetForegroundWindow,
+    TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
 };
 use windows::core::PCWSTR;
 
 /// Callback message of all tray icons (FR-1.2).
 pub const WM_TRAY: u32 = WM_APP + 1;
-
-/// Owned `HICON`; destroyed on drop.
-pub struct OwnedIcon(HICON);
-
-impl OwnedIcon {
-    /// Owned copy of the stock application icon (a shared `LoadIconW` handle must not be destroyed).
-    pub fn stock() -> Result<OwnedIcon, Error> {
-        // SAFETY: loads a shared system icon; the copy below is the one we own.
-        let shared = unsafe { LoadIconW(None, IDI_APPLICATION)? };
-        // SAFETY: `shared` is a valid icon handle.
-        Ok(OwnedIcon(unsafe { CopyIcon(shared)? }))
-    }
-}
-
-impl Drop for OwnedIcon {
-    fn drop(&mut self) {
-        // SAFETY: the handle is an owned copy and is destroyed exactly once.
-        unsafe {
-            let _ = DestroyIcon(self.0);
-        }
-    }
-}
 
 /// Owned popup menu; destroyed on drop.
 pub struct OwnedMenu(HMENU);
@@ -107,7 +85,7 @@ pub fn add(hwnd: HWND, id: u32, icon: &OwnedIcon, tip: &str) -> Result<(), Error
     let mut nid = data(hwnd, id);
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     nid.uCallbackMessage = WM_TRAY;
-    nid.hIcon = icon.0;
+    nid.hIcon = icon.handle();
     nid.szTip = copy_tip(tip);
     // SAFETY: `nid` is fully initialised with the right cbSize and outlives the calls.
     unsafe {
@@ -134,25 +112,6 @@ pub fn delete(hwnd: HWND, id: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
-
-    #[test]
-    fn fr_1_2_owned_icon_destroyed_on_drop() {
-        let icon = OwnedIcon::stock().expect("stock icon");
-        let raw = icon.0;
-        let mut info = ICONINFO::default();
-        // SAFETY: valid handle, valid out pointer. Bitmaps are freed by the test below only if it succeeds.
-        assert!(unsafe { GetIconInfo(raw, &mut info) }.is_ok());
-        use windows::Win32::Graphics::Gdi::DeleteObject;
-        // SAFETY: bitmaps returned by GetIconInfo belong to the caller.
-        unsafe {
-            let _ = DeleteObject(info.hbmMask.into());
-            let _ = DeleteObject(info.hbmColor.into());
-        }
-        drop(icon);
-        // SAFETY: the stale handle is only passed to an API that validates it.
-        assert!(unsafe { GetIconInfo(raw, &mut info) }.is_err());
-    }
 
     #[test]
     fn fr_1_3_owned_menu_destroyed_on_drop() {

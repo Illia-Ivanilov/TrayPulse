@@ -23,7 +23,7 @@ Estimated total is ~670 changed lines, over the 400–500 limit, so the stage sh
 
 ## Tasks
 
-### S3-T1 – Pure formatting: `format_value`, `font_height` (done)
+### S3-T1 – Pure formatting: `format_value`, `font_height` (done, efa2359)
 - **Files**: `src/render.rs` (new), `src/text.rs` (`NO_VALUE = "–"`, see the constraint above), `src/main.rs` (`mod render;`).
 - **What**:
   - `format_value(v: Option<u32>) -> String`: `None` → «–», numbers as plain digits, no units. Default for 100 is «100» (narrow rendering, see S3-T6).
@@ -36,7 +36,7 @@ Estimated total is ~670 changed lines, over the 400–500 limit, so the stage sh
 - **Covers**: FR-2 AC1, AC2.
 - **Depends on**: –
 
-### S3-T2 – GDI text to `HICON`, leak test
+### S3-T2 – GDI text to `HICON`, leak test (done)
 - **Files**: `src/render.rs`, `src/tray.rs` (`OwnedIcon` moves to `render.rs`, see the constraint above; tray imports it).
 - **What**:
   - `render::pixels(text, size, color) -> windows::core::Result<Vec<u32>>`: memory DC, 32-bit top-down `CreateDIBSection` of `size`×`size`, black background, white text with a `CreateFontIndirectW` font (`font_height` / `font_width`, `ANTIALIASED_QUALITY`, not ClearType), centred `DrawTextW`. Then the pure `to_argb(gray: &[u32], color) -> Vec<u32>`: alpha = brightness, RGB = `color`. DC, DIB, font and the previously selected objects are released through small RAII guards on every path.

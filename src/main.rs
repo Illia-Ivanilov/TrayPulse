@@ -146,7 +146,7 @@ fn run() -> Result<(), Error> {
         return Ok(());
     };
     let hwnd = create_window()?;
-    let icon = tray::OwnedIcon::stock()?;
+    let icon = render::OwnedIcon::stock()?;
     for id in ICON_IDS {
         // A failed add is not fatal: TaskbarCreated re-adds the icons.
         if let Err(e) = tray::add(hwnd, id, &icon, text::TRAY_TIP) {

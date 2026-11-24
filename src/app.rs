@@ -1,6 +1,7 @@
 //! Application state and message classification (pure, testable without a window).
 
-use crate::tray::{OwnedIcon, WM_TRAY};
+use crate::render::OwnedIcon;
+use crate::tray::WM_TRAY;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{WM_COMMAND, WM_CONTEXTMENU};
 
