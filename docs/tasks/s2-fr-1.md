@@ -50,7 +50,7 @@ Estimated total is ~650 changed lines, over the 400–500 limit, so the stage sh
 - **Depends on**: S2-T1 (error enum, `windows` dependency).
 - **Check by hand**: after one run, `%LOCALAPPDATA%\taskmon\taskmon.log` exists and has a start line.
 
-### S2-T3 – Hidden window, message loop, static tray icon
+### S2-T3 – Hidden window, message loop, static tray icon (done)
 - **Files**: `src/main.rs` (window class, hidden top-level window, `GetMessageW` loop), `src/tray.rs` (new), `Cargo.toml` (features `Win32_UI_WindowsAndMessaging`, `Win32_UI_Shell`, `Win32_System_LibraryLoader` as needed).
 - **What**:
   - Hidden top-level window (not `HWND_MESSAGE`, see FR-1.2), never shown.
