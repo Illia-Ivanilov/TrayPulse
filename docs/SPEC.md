@@ -1,415 +1,257 @@
-# Taskbar-монитор для Windows на Rust – план проекта
+# taskmon – Specification (v1.0, 2026-11-24)
 
-Nov 23, 2026 · @Illia
+Working name `taskmon`, can be changed at any time. Source: the original Russian project plan (see git history of this file). UI texts are Russian and quoted below as such.
 
-## Суть проекта
+## 1. Goal and success criteria
 
-Делаем лёгкую программу для Windows 10/11 на Rust, которая показывает в панели задач заряд мыши и клавиатуры, загрузку и температуры железа, а также таймер и секундомер. Главное отличие от аналогов – всё это в одной программе, без драйвера ядра и без прав администратора.
+A lightweight Windows 10/11 program written in Rust that shows, as tray icons with drawn digits: CPU load, RAM usage, GPU temperature, battery level of one Bluetooth LE device, plus a timer/stopwatch. One program for all of it, no kernel driver, no administrator rights.
 
-Цели, которые проверяем на каждом этапе:
+Why tray icons: Windows 11 has no API to embed into the taskbar (no DeskBand), and CPU temperature needs a kernel driver. `Shell_NotifyIconW` is an official API and survives Windows updates. Taskbar overlay and drivers are optional additions after MVP.
 
-- Оперативная память: не больше 10 МБ (Private Bytes в Диспетчере задач) после часа работы.
-- Процессор: в среднем меньше 0,5% в простое.
-- Работает без прав администратора и без драйверов, ставится в один клик.
-- Не ломается после обновлений Windows: в основе только официальные API.
+Success criteria (checked at every stage, see NFR):
 
-Рабочее название в плане – taskmon, его можно поменять в любой момент.
+- Private Bytes ≤ 10 MB after one hour of work.
+- CPU < 0.5% on average at idle.
+- Runs without admin rights and drivers, installs by copying one exe.
+- Only official APIs, so Windows updates do not break it.
 
-## Проблема
+The MVP is a program the author uses every day. Everything after MVP is added only after it has run for a week without failures.
 
-Готовые решения ненадёжны по двум причинам, которые задаёт сама Windows: в Windows 11 нет API для встраивания в панель задач, а температуру CPU не прочитать без драйвера ядра. Ещё две проблемы создают сами программы.
+## 2. Users and roles
 
-1. **Нет DeskBand в Windows 11.** Microsoft убрала поддержку сторонних компонентов панели задач. Поэтому программы либо делают своё окно дочерним окном панели (TrafficMonitor), либо кладут оверлей поверх неё (kil0bit). Оба способа ломаются: окно пропадает при открытии «Пуска», накладывается на виджеты, слетает после обновлений Explorer.
-2. **Драйвер для температур.** Старый драйвер WinRing0 Defender помечает как уязвимый (CVE-2020-14979). Замена PawnIO ставится отдельно, её модули должен подписать автор, а античит FACEIT её блокирует.
-3. **Батарея периферии без стандарта.** Bluetooth LE устройства отдают заряд через стандартную службу GATT, но донглы 2,4 ГГц используют протоколы производителей (HID++ у Logitech, свой у Razer). Поэтому каждая утилита поддерживает одного производителя, а часть читает логи Synapse.
-4. **Раздробленность и вес.** Для метрик, мыши и таймера нужны три разные программы. Часть из них на Python с PyInstaller или на WebView, и такие программы тяжелее, чем нужно для иконки с цифрой.
+One role: the person who runs the program on their own PC. No accounts, no network access, no multi-user behavior. Target audience after release: Windows users who want hardware and peripheral battery info in one place.
 
-## Анализ конкурентов
+## 3. Scope
 
-Никто из них не объединяет метрики железа с зарядом периферии: системные мониторы не видят мышь, а утилиты для батареи поддерживают одного производителя. Это и есть наша ниша.
+**MVP (in scope)**
 
-| Проект | Стек | Что показывает | Как выводит | Слабое место |
-| --- | --- | --- | --- | --- |
-| [TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor) | C++ | Сеть, CPU, RAM, температуры, плагины | Дочернее окно панели задач | Встраивание иногда не срабатывает, постоянные фиксы под Windows 11 |
-| [kil0bit System Monitor](https://github.com/kil0bit-kb/kil0bit-system-monitor) | Rust + Slint | Сеть, CPU, RAM, GPU, температура GPU | Оверлей поверх панели | Нет периферии; оверлей пропадал при открытии «Пуска», понадобился обход |
-| [measurrred](https://github.com/RanolP/measurrred) | Rust | CPU, RAM, сеть, GPU, батарея ноутбука | В панели задач | Автор пишет, что целится в свой компьютер, другие не тестируются |
-| [LGS Tray Battery](https://github.com/andyvorld/LGSTrayBattery) | C# | Заряд Logitech через HID++ | Иконка в трее | Только Logitech, архив релиза около 94 МБ |
-| [razer-battery-report](https://github.com/xzeldon/razer-battery-report) | Rust | Заряд Razer | Иконка в трее | Только Razer, проверен на одной мыши |
-| [Razer Battery Widget](https://github.com/LeonardoVidolin/razer-battery-widget) | – | Заряд гарнитуры, клавиатуры, мыши Razer | Виджет на рабочем столе + трей | Читает логи Synapse, без запущенного Synapse не работает |
-| [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) | C# | Все датчики железа | Своё окно, часто используется как библиотека | Нужен PawnIO; при переходе с WinRing0 часть датчиков показывает ноль |
+- Four icons: CPU load (%), RAM used (%), GPU temperature (°C), battery of one Bluetooth LE device (%).
+- GPU: NVIDIA only (NVML). The author's GPU is NVIDIA.
+- Timer and stopwatch: one separate icon, time chosen from the menu, Windows notification at the end.
+- Menu: toggle each icon, autostart, exit.
+- Settings in one file under `%APPDATA%`; autostart via the current user's `Run` registry key.
+- One exe, no installer, no VC++ Redistributable (static CRT).
 
-Что берём у конкурентов: у LGS Tray Battery – разбор HID++ (он основан на коде Solaar), у утилит Razer – протокол из OpenRazer, у kil0bit – принцип «без админа и без драйверов». Перед использованием чужого кода проверь лицензию: например, LGS Tray Battery распространяется по GPL-3.0.
+**After MVP** (do not implement)
 
-## Решение и архитектура
+1. Stage 10: AMD GPU, network (`GetIfTable2`), Logitech dongle (HID++ via `hidapi`), then Razer. Each device tested on real hardware.
+2. Stage 11: CPU temperature through PawnIO as an optional feature (not bundled, not installed).
+3. Stage 12: MSIX package, Microsoft Store and winget, `cargo-deny` before publishing.
+4. Stage 13: taskbar overlay, only if users ask.
 
-Основа – иконки в трее с цифрами, нарисованные программой. Это официальный API, он не ломается от обновлений. Оверлей на панели задач и драйверы – только необязательные дополнения после MVP.
+**Out of scope**: taskbar overlay, CPU temperature and PawnIO, Logitech/Razer dongles, network, graphs, settings window, multiple UI languages, Microsoft Store, AMD GPU.
 
-&#91;embedded content: архитектура · источники, ядро, трей\]
+## 4. Functional requirements
 
-Источники не знают про трей, трей не знает про источники: новый источник добавляется одним файлом, а перезапуск Explorer лишь заставляет ядро заново создать иконки.
+Tests are named after the ID, e.g. `fn fr_5_1_...`. Manual checks cannot be verified from the terminal; list them as "check by hand" and do not close a task without the user's confirmation.
 
-**Отображение**
+### FR-1 Skeleton (stage 2)
 
-- Одна иконка на показатель через `Shell_NotifyIcon`. Цифра рисуется в иконку с учётом DPI и темы, во всплывающей подсказке – подробности.
-- Правая кнопка открывает меню (показатели, таймер, автозапуск, выход), левая по иконке таймера запускает и останавливает его.
-- После перезапуска Explorer приходит сообщение `TaskbarCreated`, по нему все иконки создаются заново.
+#### FR-1.1 Single instance
+A named mutex `Local\taskmon-single-instance`. Acceptance criteria:
+- AC1: given one copy is running, when a second copy starts, then it exits silently and adds no icon.
 
-**Ядро**
+#### FR-1.2 Tray icon survives Explorer restart
+Hidden top-level window (not `HWND_MESSAGE`: those do not receive the broadcast `TaskbarCreated`). One icon per metric, own `uID` each, callback `WM_APP + 1`, `NOTIFYICON_VERSION_4`. On `TaskbarCreated` all icons are added again. Acceptance criteria:
+- AC1: given the icon is shown, when Explorer is killed (`taskkill /f /im explorer.exe`) and started again, then the icon returns without user action (manual).
+- AC2: given the program starts, then a static icon appears (manual).
 
-- Главный поток с циклом сообщений Win32 и таймером на 1 с; Bluetooth – в одном фоновом потоке, результаты приходят через PostMessageW. Без асинхронного рантайма, WebView и фреймворка интерфейса.
-- У каждого источника свой интервал опроса: CPU и RAM – 1 с, GPU – 2 с, батарея – раз в минуту или по уведомлению от устройства.
-- Иконка перерисовывается, только если показанное число изменилось.
-- Крейт [`windows`](https://github.com/microsoft/windows-rs) (официальный от Microsoft) для Win32 и WinRT.
+#### FR-1.3 Exit
+Context menu with one item «Выход» (more items added by later stages). `SetForegroundWindow` before `TrackPopupMenu`. Exit deletes every icon with `NIM_DELETE`. Acceptance criteria:
+- AC1: given the menu is open, when the user clicks outside, then the menu closes (manual).
+- AC2: given the program runs, when «Выход» is chosen, then all icons disappear at once, no ghost icons (manual).
+- AC3: Private Bytes < 5 MB at this stage (manual).
 
-**Источники данных**
+Also at this stage: RAII wrappers with `Drop` for `HICON`, `HMENU` and the mutex; `build.rs` with `embed-manifest` (PerMonitorV2, asInvoker); file logger and panic hook from the start; a menu command code parsed into an enum (unit-tested if it appears).
 
-| Данные | API | Нужен админ | Этап |
+### FR-2 Draw a value into an icon (stage 3)
+
+Acceptance criteria:
+- AC1: `format_value(None)` returns «–»; numbers are formatted without units (units live in the tooltip). Tested for 0, 7, 42, 99, 100, `None`.
+- AC2: `font_height(chars, size)` is a pure function, tested for 1, 2, 3 characters at 16 and 32 px.
+- AC3: given an icon is created and destroyed 10 000 times, then `GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS)` is the same before and after (test, also in CI on Windows).
+- AC4: given `--dump-icons`, then BMP files for «7», «42», «100», «–» at 16, 24, 32 px are written to `target/icons/`.
+- AC5: icon size comes from `GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem())` and is redrawn on `TaskbarCreated`, `WM_DISPLAYCHANGE`, `WM_SETTINGCHANGE`.
+- AC6: text is drawn with GDI, `ANTIALIASED_QUALITY` (not ClearType), alpha per pixel = brightness, then `CreateIconIndirect`; DC, bitmaps and font are released; the old `HICON` is destroyed only after `NIM_MODIFY` with the new one.
+- AC7: text colour follows `SystemUsesLightTheme` (0 = dark panel, white text; missing value = white), re-read on `WM_SETTINGCHANGE` with `ImmersiveColorSet`. This value is widely used but undocumented.
+- AC8 (manual): «7», «42», «100», «–» are readable at 100%, 150%, 200% in light and dark themes; a theme switch recolours icons without restart; the «100» question is resolved and written to `docs/decisions.md`.
+
+### FR-3 CPU load (stage 4)
+
+- AC1: `usage(prev, cur) -> Option<f32>` = (Δkernel + Δuser − Δidle) / (Δkernel + Δuser), where `GetSystemTimes` kernel time already includes idle. Tested: 0%, 50%, 100%; zero delta returns `None`; first sample returns `None`.
+- AC2: sampled every 1 s; the icon and tooltip update only when the string changed.
+- AC3 (manual): close to Task Manager. Task Manager now accounts for frequency; if the gap is over 5%, compare with Resource Monitor.
+
+### FR-4 RAM usage (stage 4)
+
+- AC1: percent is `dwMemoryLoad` from `GlobalMemoryStatusEx` (with `dwLength` set), sampled every 1 s.
+- AC2: tooltip shows used GB of total GB (`ullTotalPhys`), rounded to tenths; tested. Tooltip is at most 128 characters (`szTip`).
+- AC3: given a source stub, the redraw count equals the number of value changes (test in `app.rs`).
+- AC4 (manual): equals Task Manager.
+- Menu checkboxes «CPU» and «RAM» appear at this stage; saving them is FR-8.
+
+### FR-5 Timer and stopwatch (stage 5)
+
+`timer.rs` is a pure state machine with no OS calls. Modes: stopwatch, countdown. States: stopped, running (start instant + accumulated), paused, finished. Every method (`toggle`, `reset`, `elapsed`, `remaining`) takes `now: Instant`.
+
+- AC1: start, pause, start adds up the time; reset zeroes it (test, no `sleep`).
+- AC2: countdown finishes exactly on time; the «finished» event fires once (test).
+- AC3: icon text is minutes, seconds during the last minute; countdown rounds up (59.2 s shows «60»). Tooltip is `mm:ss`. Tested formats: 25:00, 1:00, 0:59, 0:01, 0:00.
+- AC4: left click (`NIN_SELECT`) starts and pauses. Menu: stopwatch, timer for 5/10/15/25/45/60 minutes (list from config), reset.
+- AC5: at the end one notification via `NIM_MODIFY` with `NIF_INFO`, `NIIF_INFO`.
+- AC6: a stopped timer icon is not redrawn every second.
+- AC7 (manual): a 10-minute timer differs from a phone by less than 1 s; the notification shows (check Do Not Disturb if not); behaviour after sleep is recorded in `docs/decisions.md` (is sleep time counted, does it need a fix).
+
+### FR-6 GPU temperature (stage 6)
+
+- AC1: `Nvml::init()` once at start. Failure: source disabled, one log line, icon hidden, no dialogs.
+- AC2: store only `Nvml`; take `device_by_index(0)` on every read; `temperature(TemperatureSensor::Gpu)` every 2 s.
+- AC3: read error (e.g. during a driver update) shows «–» and re-initialization happens at most once per minute.
+- AC4: access goes through a small trait `GpuTemp` so the logic is tested with a fake: normal read, read error («–»), init error (icon hidden), retry pacing.
+- AC5 (manual): matches the driver panel or HWiNFO; no NVIDIA (or Windows Sandbox) means no icon and no errors; Private Bytes after loading `nvml.dll` still ≤ 10 MB (first place where NFR-1 can fail).
+
+### FR-7 Bluetooth LE battery (stage 7)
+
+All WinRT lives in one background `std::thread` with `RoInitialize(RO_INIT_MULTITHREADED)`; blocking `.get()` is allowed only there. Main thread sends commands over `std::sync::mpsc`; results come back with `PostMessageW(hwnd, WM_APP + 2, level, 0)`, the `HWND` is passed as `isize`. The device list goes over a channel plus a notification message.
+
+- AC1: device list from `DeviceInformation::FindAllAsyncAqsFilter(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true))`, only devices with `GattServiceUuids::Battery`.
+- AC2: read `BatteryLevel` (0x2A19) with `ReadValueWithCacheModeAsync(Uncached)`, one byte. Parser tested: 0, 57, 100 are valid; 101 and an empty buffer are errors (ignored and logged).
+- AC3: subscribe with `WriteClientCharacteristicConfigurationDescriptorAsync(Notify)` and a `ValueChanged` handler; keep the characteristic object alive or notifications may stop.
+- AC4: `ConnectionStatusChanged`: disconnect shows «–», reconnect reads and subscribes again; fallback read once a minute. Tested with fake events: icon after connected, disconnected, reconnected.
+- AC5: submenu «Устройство» lists devices; an empty list shows «Нет устройств с данными о заряде».
+- AC6 (manual): level matches "Settings – Bluetooth & devices"; turning the mouse off gives «–», turning it on restores the value within a minute, no crash; the mouse does not drain noticeably faster (otherwise poll less often); Private Bytes with active WinRT ≤ 10 MB.
+
+### FR-8 Settings and autostart (stage 8)
+
+- AC1: `config.rs` struct with `#[serde(default)]`, path `%APPDATA%\taskmon\config.toml` (from the `APPDATA` environment variable). Holds visible icons, device, timer durations.
+- AC2: no file gives defaults; a corrupt file is renamed to `config.toml.bad`, defaults are used, the event is logged; out-of-range values (e.g. interval < 500 ms) are clamped.
+- AC3: saved after every menu change through a temp file and `std::fs::rename`. Tests use a temp folder, never the real `APPDATA`: save/load round trip, partial file gets defaults, corrupt file gives defaults, bad values clamped.
+- AC4: autostart writes value `taskmon` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` = quoted `std::env::current_exe()` path via `windows-registry`. The menu checkbox shows the real registry state, not the config.
+- AC5 (manual): icon and device choice survive a reboot; autostart toggles from the menu and the program starts after sign-in; a hand-corrupted `config.toml` does not crash the program.
+
+### FR-9 Release 0.1 (stage 9)
+
+- AC1: exe icon and version resource via `winresource` in `build.rs`.
+- AC2: `.github/workflows/release.yml` on tag `v*`, `windows-latest`: `cargo build --release` and `gh release create` with `taskmon.exe`. `contents: write` only in this workflow.
+- AC3: README with screenshot, install steps, 0.1 limits (Bluetooth LE only, one GPU vendor), the SmartScreen warning, how to pin tray icons.
+- AC4 (manual): the release exe runs in Windows Sandbox; all "MVP is done when" items below are ticked.
+
+## 5. Data model
+
+No database. Two local files and one registry value:
+
+| Item | Location | Content |
+| --- | --- | --- |
+| Config | `%APPDATA%\taskmon\config.toml` | Visible icons, selected BLE device id, timer durations, polling tunables |
+| Log | `%LOCALAPPDATA%\taskmon\taskmon.log` | Errors, source init failures, ignored values, panics |
+| Autostart | `HKCU\...\Run\taskmon` | Quoted exe path |
+
+Nothing leaves the machine. No telemetry.
+
+## 6. Integrations
+
+| Data | API | Admin | Stage |
 | --- | --- | --- | --- |
-| Загрузка CPU | `GetSystemTimes` | Нет | MVP |
-| RAM | `GlobalMemoryStatusEx` | Нет | MVP |
-| Температура GPU NVIDIA | [NVML](https://docs.nvidia.com/deploy/nvml-api/group__nvmlDeviceQueries.html), `nvml.dll` из драйвера | Нет | MVP |
-| Температура GPU AMD | [ADLX](https://gpuopen.com/manuals/adlx/adlx-sdk-references/adlx-interfaces/performance-monitoring/iadlxgpumetrics/), dll из драйвера | Нет | MVP или этап 2 |
-| Заряд Bluetooth LE | [GATT Battery Service](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/gatt-client), подписка на уведомления | Нет | MVP |
-| Таймер, секундомер | Внутри программы | Нет | MVP |
-| Сеть | `GetIfTable2` | Нет | Этап 2 |
-| Заряд Logitech (донгл) | HID++ 2.0 через HID | Нет | Этап 2 |
-| Заряд Razer (донгл) | Протокол из OpenRazer | Проверить на прототипе | Этап 2 |
-| Температура CPU | [PawnIO](https://github.com/namazso/PawnIO), если пользователь установил сам | Скорее всего, да | Этап 3 |
+| CPU load | `GetSystemTimes` | No | 4 |
+| RAM | `GlobalMemoryStatusEx` | No | 4 |
+| GPU temperature (NVIDIA) | NVML, `nvml.dll` from the driver, crate `nvml-wrapper`, loaded at runtime | No | 6 |
+| BLE battery | GATT Battery Service, subscription to notifications | No | 7 |
+| Timer, stopwatch | internal | No | 5 |
+| Theme | registry value `SystemUsesLightTheme` | No | 3 |
 
-**PawnIO.** Не встраиваем и не устанавливаем. Если программа находит его в системе, в настройках появляется пункт «Температура CPU». Рядом – ссылка на pawnio.eu и предупреждение про античиты. Программа общается с драйвером только через IOCTL: лицензия PawnIO для такого случая делает исключение из GPL.
+Not now: network, Logitech HID++ 2.0, Razer, CPU temperature through PawnIO, ADLX (see "After MVP"). Check a license before reusing foreign code (LGS Tray Battery is GPL-3.0).
 
-## MVP
+## 7. Non-functional requirements
 
-MVP – это программа, которой ты сам пользуешься каждый день: четыре иконки в трее и меню. Остальное добавляем только после того, как она неделю проработает без сбоев.
-
-**Входит в MVP**
-
-- Иконки: загрузка CPU (%), занятая RAM (%), температура GPU (°C), заряд одного Bluetooth LE устройства (%).
-- GPU – того производителя, что стоит у тебя (NVIDIA или AMD), второй – на этапе 2.
-- Таймер и секундомер: отдельная иконка, выбор времени в меню, уведомление Windows по окончании.
-- Меню: включить или выключить каждую иконку, автозапуск, выход.
-- Настройки в одном файле в `%APPDATA%`, автозапуск через раздел реестра Run текущего пользователя (без прав администратора).
-- Один exe без установщика и без VC++ Redistributable (статический CRT из профиля rust).
-
-**Не входит в MVP:** оверлей на панели задач, температура CPU и PawnIO, донглы Logitech и Razer, сеть, графики, окно настроек, несколько языков, Microsoft Store.
-
-**MVP готов, когда**
-
-- [ ] Private Bytes не больше 10 МБ через час работы, CPU в простое меньше 0,5%
-- [ ] После `taskkill /f /im explorer.exe` и запуска Explorer иконки возвращаются сами
-- [ ] Цифры читаются при масштабе 100%, 150% и 200%, в светлой и тёмной теме
-- [ ] Заряд мыши обновляется и совпадает с «Параметры – Bluetooth»; при отключении мыши иконка показывает «–», а не падает
-- [ ] На компьютере без видеокарты нужного производителя иконка GPU просто скрыта
-- [ ] Работает на чистой Windows 10 и Windows 11 без прав администратора
-- [ ] Неделя работы у тебя без вылетов и роста памяти
-
-## Требования и решения для /spec
-
-Чтобы `/spec` и planner не гадали, ниже требования с ID и решения, принятые заранее. Перенеси их в SPEC как есть: по ID строятся задачи и имена тестов (`fn fr_5_1_...`).
-
-| ID | Требование | Этап |
+| ID | Requirement | Stage |
 | --- | --- | --- |
-| FR-1 | Одна копия программы; иконки возвращаются после перезапуска Explorer; «Выход» убирает все иконки | 2 |
-| FR-2 | Значение рисуется в иконку: до 3 символов, размер по DPI, цвет по теме, «–» при отсутствии данных | 3 |
-| FR-3 | Загрузка CPU в %, раз в 1 с | 4 |
-| FR-4 | Занятая RAM в %, раз в 1 с, в подсказке – ГБ из ГБ | 4 |
-| FR-5 | Таймер и секундомер: старт и пауза левым кликом, сброс и выбор времени в меню, уведомление по окончании | 5 |
-| FR-6 | Температура GPU в °C, раз в 2 с; нет видеокарты или драйвера – иконки нет | 6 |
-| FR-7 | Заряд выбранного Bluetooth LE устройства в %; «–» при отключении | 7 |
-| FR-8 | Настройки (видимые иконки, устройство, времена таймера) в TOML; автозапуск через HKCU Run | 8 |
-| NFR-1 | Private Bytes не больше 10 МБ после часа работы | все |
-| NFR-2 | CPU в простое меньше 0,5% | все |
-| NFR-3 | Без прав администратора и драйверов, один exe без VC++ Redistributable | все |
-| NFR-4 | Цифры читаются при 100%, 150%, 200% и в обеих темах | 3 |
-| NFR-5 | Неделя без падений, без роста памяти и GDI-объектов | 9 |
+| NFR-1 | Private Bytes ≤ 10 MB after one hour | all |
+| NFR-2 | CPU at idle < 0.5% | all |
+| NFR-3 | No admin rights, no drivers, one exe without VC++ Redistributable | all |
+| NFR-4 | Digits readable at 100%, 150%, 200% and in both themes | 3 |
+| NFR-5 | One week without crashes, no growth of memory or GDI objects | 9 |
+| NFR-6 | UI texts are Russian, in a resource file; code, comments, commits, docs are English | all |
+| NFR-7 | Only official APIs; DLLs loaded dynamically; no `unwrap()` outside tests (`clippy::unwrap_used = "deny"`) | all |
 
-**Решения по умолчанию** (менять только через вопрос в `docs/questions.md`):
+Performance rules: per-source polling interval (CPU and RAM 1 s, GPU 2 s, battery once a minute or on device notification); an icon is redrawn only if the shown value changed; no async runtime, no WebView, no GUI framework.
 
-| Вопрос | Решение | Почему |
+Security: no network, no secrets, no elevation (`asInvoker`). DPI awareness PerMonitorV2 via manifest.
+
+## 8. Testing levels
+
+- **Unit (`cargo test`)**: pure functions (`format_value`, `font_height`, `usage`, timer state machine, BLE byte parser, config round trip and clamping) and logic with fakes (`GpuTemp`, BLE events, redraw counting in `app.rs`).
+- **Integration (`cargo test`, Windows CI)**: GDI leak test (10 000 icons).
+- **Manual**: everything that needs a real taskbar, mouse, GPU or time (icon look, Explorer restart, DPI/theme, real device, notifications, memory over an hour, GDI objects overnight). Collected as "check by hand" lists per stage; agents cannot see the taskbar or a real mouse.
+- **No E2E framework.** Rule for sources: OS calls in a thin wrapper, computation in pure functions that need no hardware.
+
+**MVP is done when**
+
+- [ ] Private Bytes ≤ 10 MB after an hour, CPU at idle < 0.5%
+- [ ] After `taskkill /f /im explorer.exe` and starting Explorer, icons return by themselves
+- [ ] Digits readable at 100%, 150%, 200%, light and dark theme
+- [ ] Mouse battery updates and matches "Settings – Bluetooth"; on disconnect the icon shows «–» and does not crash
+- [ ] On a PC without an NVIDIA GPU the GPU icon is simply hidden
+- [ ] Works on clean Windows 10 and Windows 11 without admin rights
+- [ ] A week of use without crashes or memory growth
+
+## 9. Stages
+
+The `/run-stage` loop starts at stage 2. Stage 1 is manual and already done.
+
+| Stage | Requirements | Transition criterion |
 | --- | --- | --- |
-| Трей и меню | `Shell_NotifyIconW` и `TrackPopupMenu` напрямую через крейт `windows`, одно скрытое окно на всё | Одно окно принимает клики, `TaskbarCreated`, таймер, смену темы, сообщения от фонового потока и показывает уведомления; меньше зависимостей |
-| Потоки | Окно, иконки и опрос CPU, RAM, GPU – в главном потоке. Bluetooth – в одном фоновом потоке, результат через `PostMessageW` | Асинхронные вызовы WinRT длятся секундами, а события приходят в пуле потоков; блокировать главный поток нельзя |
-| Рисование цифр | GDI через `windows`, без доп. крейтов | Всё есть в системе |
-| CPU и RAM | `GetSystemTimes`, `GlobalMemoryStatusEx`, без sysinfo | Два вызова вместо тяжёлой зависимости |
-| GPU NVIDIA | Крейт `nvml-wrapper` (грузит `nvml.dll` во время работы) | Нет dll – источник выключен, без ошибок |
-| GPU AMD | Этап 2, если у тебя NVIDIA. Если AMD – отдельная задача: найти крейт или написать FFI к ADLX | Готового поддерживаемого крейта может не быть, проверить |
-| Конфиг | `serde` + `toml`, `%APPDATA%\taskmon\config.toml` | Читаемый файл, стандартные крейты |
-| Автозапуск | `windows-registry`, `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | Без прав администратора |
-| Уведомление таймера | Всплывающее уведомление иконки трея (`NIF_INFO`) | Без отдельного крейта и регистрации приложения |
-| Логи | Маленький свой логгер в `%LOCALAPPDATA%\taskmon\taskmon.log` + panic hook | Консоли в release нет, tracing избыточен |
-| Манифест exe | `embed-manifest` в build.rs: DPI PerMonitorV2, asInvoker | Без DPI-awareness иконки размыты |
-| Ошибки | Один enum на крейт, без anyhow и thiserror | Как в guidelines профиля |
+| 1. Environment and crate | – | Check command passes locally, CI green on the first PR, SPEC committed from `chore/spec`. Done by the user. |
+| 2. Skeleton | FR-1 | Check command green, CI green, manual checks of FR-1 passed |
+| 3. Draw value into icon | FR-2, NFR-4 | Same, plus GDI leak test and manual checks of FR-2 |
+| 4. CPU and RAM | FR-3, FR-4 | Same, plus manual checks of FR-3, FR-4 |
+| 5. Timer and stopwatch | FR-5 | Same, plus manual checks of FR-5 |
+| 6. GPU temperature | FR-6 | Same, plus manual checks of FR-6 |
+| 7. Bluetooth LE battery | FR-7 | Same, plus manual checks of FR-7 |
+| 8. Settings and autostart | FR-8 | Same, plus manual checks of FR-8 |
+| 9. Release 0.1 | FR-9, NFR-1–5 | All "MVP is done when" items ticked |
+| 10–13 | After MVP | Not planned now |
 
-Открытый вопрос для этапа 3: как показывать «100» – узким шрифтом или как «99». Решается по тому, что читается при масштабе 100%.
+A stage is done when the check command is green, CI is green and the manual checks passed.
 
-## Этапы и задачи
-
-Один этап – один запуск `/run-stage N`: planner разбивает его на задачи, coder делает по коммиту на задачу. У каждого этапа четыре части: что сделать, какие тесты написать для `cargo test`, что ты проверяешь руками и какие есть ловушки. Этап готов, когда команда проверки зелёная, CI зелёный и ручные проверки пройдены.
-
-**Структура кода** (создаётся по мере надобности, не заранее):
+Planned code layout (created as needed, not up front):
 
 ```text
-src/main.rs        – вход, одна копия, окно, цикл сообщений
-src/app.rs         – состояние: конфиг, последние значения, обработка тика и команд меню
-src/tray.rs        – Shell_NotifyIconW, меню, уведомления
-src/render.rs      – текст в HICON (GDI) + чистая функция форматирования
-src/config.rs      – TOML, значения по умолчанию, автозапуск
-src/log.rs         – запись в файл, panic hook
-src/sources/       – cpu.rs, mem.rs, gpu.rs, ble.rs, timer.rs
+src/main.rs        entry, single instance, window, message loop
+src/app.rs         state: config, last values, tick and menu command handling
+src/tray.rs        Shell_NotifyIconW, menu, notifications
+src/render.rs      text to HICON (GDI) + pure formatting function
+src/config.rs      TOML, defaults, autostart
+src/log.rs         file writer, panic hook
+src/sources/       cpu.rs, mem.rs, gpu.rs, ble.rs, timer.rs
 ```
 
-Правило для всех источников: вызовы ОС – в тонкой обёртке, вычисления – в чистых функциях, которые тестируются без железа.
+## 10. Assumptions and open questions
 
-### Этап 1. Окружение и крейт
+Assumptions accepted by the user on 2026-11-24 (also in `docs/decisions.md`):
 
-Делаешь сам, до `/run-stage`.
+- UI language is Russian only; texts live in a resource file.
+- The author's GPU is NVIDIA; AMD is after MVP.
+- This SPEC is in English; stages are numbered 1–9 as in the original plan, stage 1 is manual.
 
-- Поставить rustup (хост `stable-x86_64-pc-windows-msvc`), Visual Studio Build Tools 2022 с «Desktop development with C++» и Windows 11 SDK, Git, Node.js 20+, Claude Code.
-- `git pull` в клоне шаблона, `node test.mjs`, затем в новой папке `node init.mjs medium --profile=rust`.
-- `cargo init --name taskmon` в корне репозитория: Stop-хук ищет `Cargo.toml` в корне.
-- В `Cargo.toml`: edition 2024; `[profile.release]` с `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`; `[lints.clippy] unwrap_used = "deny"` (закрепляет правило «без unwrap»).
-- В `main.rs`: `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`, чтобы в release не открывалась консоль.
-- Один раз `cargo build` вручную: холодная сборка крейта `windows` долгая и не должна случиться внутри Stop-хука.
-- `/spec` (см. раздел про Claude Code), коммит SPEC из ветки `chore/spec`.
+Default technical decisions (change only through `docs/questions.md`):
 
-Готово, когда команда проверки проходит локально, а CI зелёный на первом PR.
-
-### Этап 2. Скелет (FR-1)
-
-Сделать:
-
-- Одна копия: `CreateMutexW` с именем `Local\taskmon-single-instance`; если `GetLastError()` равен `ERROR_ALREADY_EXISTS` – тихий выход.
-- Скрытое окно: `RegisterClassExW` + `CreateWindowExW` без `WS_VISIBLE`. Не message-only (`HWND_MESSAGE`): такие окна не получают широковещательные сообщения, а `TaskbarCreated` именно такое.
-- Иконка: `Shell_NotifyIconW(NIM_ADD)` с `NIF_ICON | NIF_MESSAGE | NIF_TIP`, затем `NIM_SETVERSION` с `NOTIFYICON_VERSION_4`. У каждой иконки свой `uID`, колбэк – `WM_APP + 1`.
-- `RegisterWindowMessageW("TaskbarCreated")`; при этом сообщении заново `NIM_ADD` для всех иконок.
-- Меню: `CreatePopupMenu`, `AppendMenuW`, перед `TrackPopupMenu` вызвать `SetForegroundWindow(hwnd)`, иначе меню не закрывается по клику мимо. Пока один пункт «Выход».
-- Выход: `NIM_DELETE` для каждой иконки, иначе в трее остаются «призраки» до наведения мыши.
-- Обёртки с `Drop` для `HICON`, `HMENU` и мьютекса.
-- `build.rs` с `embed-manifest`: DPI PerMonitorV2, asInvoker. Логгер в файл и panic hook (`std::panic::set_hook`) – сразу, чтобы падения не были немыми.
-- Иконка пока статичная, цифры – на этапе 3.
-
-Тесты: логики почти нет, достаточно сборки и clippy. Если появится разбор кода команды меню в enum – тест на него.
-
-Проверь руками:
-
-- [ ] Иконка появилась, второй запуск ничего не добавляет
-- [ ] После `taskkill /f /im explorer.exe` и `start explorer` иконка вернулась
-- [ ] «Выход» убирает иконку сразу, меню закрывается по клику мимо
-- [ ] Private Bytes меньше 5 МБ
-
-### Этап 3. Рисование значения в иконку (FR-2, NFR-4)
-
-Сделать:
-
-- Чистая функция `format_value(Option<u32>) -> String`: `None` даёт «–», числа – без единиц (единицы – в подсказке).
-- Размер иконки: `GetSystemMetricsForDpi(SM_CXSMICON, dpi)`, dpi – `GetDpiForSystem()`. Перерисовка при `TaskbarCreated`, `WM_DISPLAYCHANGE` и `WM_SETTINGCHANGE`.
-- `make_icon(text, color, size)`: `CreateCompatibleDC` + `CreateDIBSection` (32 бита, top-down), шрифт через `CreateFontW` с `ANTIALIASED_QUALITY` (не ClearType: на прозрачном фоне он даёт цветные края), `DrawTextW` белым по чёрному, затем альфа каждого пикселя = яркость, цвет = цвет текста. GDI сам альфу не пишет. Далее `CreateIconIndirect`.
-- После создания иконки освободить DC, битмапы и шрифт. Старую `HICON` уничтожать только после `NIM_MODIFY` с новой.
-- Размер шрифта по числу символов – чистая функция `font_height(chars, size)`.
-- Тема: значение `SystemUsesLightTheme` в `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` (0 – тёмная панель, белый текст). Это широко используемое, но не документированное значение: нет его – белый. Перечитывать при `WM_SETTINGCHANGE` со строкой `ImmersiveColorSet`.
-- Отладочный флаг `--dump-icons`: сохраняет иконки «7», «42», «100», «–» для размеров 16, 24 и 32 пикселя в BMP в `target/icons/`. Claude Code может открыть их и посмотреть сам, до твоей проверки.
-
-Тесты:
-
-- `format_value`: 0, 7, 42, 99, 100, `None`.
-- `font_height`: 1, 2 и 3 символа для 16 и 32 пикселей.
-- Утечки GDI: создать и уничтожить 10 000 иконок, сравнить `GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS)` до и после – должно совпасть. Работает и в CI на Windows.
-
-Проверь руками:
-
-- [ ] «7», «42», «100» и «–» читаются при 100%, 150%, 200% в светлой и тёмной теме
-- [ ] Переключение темы перекрашивает иконки без перезапуска
-- [ ] Решён вопрос с «100» и записан в `docs/decisions.md`
-
-### Этап 4. CPU и RAM (FR-3, FR-4)
-
-Сделать:
-
-- `cpu.rs`: `GetSystemTimes` отдаёт idle, kernel и user, причём kernel уже включает idle. Чистая функция `usage(prev, cur) -> Option<f32>` = (Δkernel + Δuser − Δidle) / (Δkernel + Δuser). Первый замер даёт `None`.
-- `mem.rs`: `GlobalMemoryStatusEx` с заполненным `dwLength`; процент – `dwMemoryLoad`, в подсказку – занято из `ullTotalPhys` в ГБ.
-- Тик: `SetTimer` на 1000 мс, у источника свой интервал в тиках. Иконка и подсказка обновляются, только если изменилась строка. Подсказка не длиннее 128 символов (`szTip`).
-- В меню – галочки «CPU» и «RAM»; сохранение выбора – на этапе 8.
-
-Тесты:
-
-- `usage` на рассчитанных числах: 0%, 50%, 100%, нулевая дельта даёт `None`.
-- Формат подсказки RAM (округление до десятых).
-- «Перерисовка только при изменении»: логика в `app.rs` с подставным источником считает вызовы отрисовки.
-
-Проверь руками:
-
-- [ ] RAM совпадает с Диспетчером задач
-- [ ] CPU близок к Диспетчеру задач. Учти, что Диспетчер в новых сборках Windows считает немного по-другому (с учётом частоты). При расхождении больше 5% сравни с «Монитором ресурсов»
-- [ ] Сам taskmon в простое меньше 0,5% CPU
-
-### Этап 5. Таймер и секундомер (FR-5)
-
-Сделать:
-
-- `timer.rs` – чистый автомат без вызовов ОС. Режимы: секундомер и обратный отсчёт. Состояния: остановлен, идёт (момент старта + накопленное), пауза, завершён. Все методы (`toggle`, `reset`, `elapsed`, `remaining`) принимают `now: Instant` аргументом.
-- На иконке – минуты, в последнюю минуту – секунды. Обратный отсчёт округляется вверх (59,2 с – «60»). В подсказке – `mm:ss`.
-- Левый клик (`NIN_SELECT` при `NOTIFYICON_VERSION_4`) – старт и пауза. Меню: секундомер, таймер на 5/10/15/25/45/60 минут (список из конфига), сброс.
-- Конец отсчёта: одно уведомление через `NIM_MODIFY` с `NIF_INFO`, `szInfoTitle`, `szInfo` и `NIIF_INFO`.
-- Когда таймер остановлен, его иконка не перерисовывается каждую секунду.
-
-Тесты (время подставляется, без `sleep`):
-
-- Старт, пауза, старт – время складывается; сброс обнуляет.
-- Обратный отсчёт завершается ровно в срок, событие «завершён» срабатывает один раз.
-- Формат на иконке: 25:00, 1:00, 0:59, 0:01, 0:00.
-
-Проверь руками:
-
-- [ ] 10-минутный таймер расходится с телефоном меньше чем на секунду
-- [ ] Уведомление показывается (если нет – проверь режим «Не беспокоить»)
-- [ ] Поведение после сна компьютера: запиши в `docs/decisions.md`, считается ли время сна и нужно ли это исправлять
-
-### Этап 6. Температура GPU (FR-6)
-
-Сделать (вариант NVIDIA):
-
-- `gpu.rs`: `Nvml::init()` один раз при старте. Ошибка – источник выключен, одна строка в лог, иконка скрыта, никаких диалогов.
-- Хранить только `Nvml`. `Device` заимствует его, поэтому брать `device_by_index(0)` при каждом чтении, а не сохранять в структуру. Далее `temperature(TemperatureSensor::Gpu)` раз в 2 с.
-- Ошибка чтения (например, во время обновления драйвера) – «–» на иконке и повторная инициализация не чаще раза в минуту.
-- Доступ к NVML – через маленький trait `GpuTemp`, чтобы логику можно было тестировать с поддельными данными.
-- Если у тебя AMD: первой задачей этапа planner ищет поддерживаемый крейт для ADLX и спрашивает тебя, прежде чем писать FFI.
-
-Тесты: с поддельным `GpuTemp` – нормальное чтение, ошибка чтения («–»), ошибка инициализации (иконка скрыта), темп повторных попыток.
-
-Проверь руками:
-
-- [ ] Температура совпадает с панелью драйвера или HWiNFO
-- [ ] На компьютере без NVIDIA (или в Windows Sandbox) иконки нет, ошибок нет
-- [ ] Private Bytes после загрузки `nvml.dll` всё ещё не больше 10 МБ – это первое место, где NFR-1 может не выполниться
-
-### Этап 7. Заряд Bluetooth LE (FR-7)
-
-Сделать:
-
-- Весь WinRT – в одном фоновом потоке (`std::thread`) с `RoInitialize(RO_INIT_MULTITHREADED)`. Блокирующее ожидание асинхронных операций (`.get()`) – только здесь. Команды из главного потока (выбрать устройство, завершиться) – через `std::sync::mpsc`.
-- Результаты в главный поток – `PostMessageW(hwnd, WM_APP + 2, level, 0)`. `HWND` нельзя передать между потоками напрямую, передавать числом (`isize`). Список устройств – через канал и сообщение-уведомление.
-- Список: `DeviceInformation::FindAllAsyncAqsFilter(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true))`, в нём только устройства, у которых есть `GattServiceUuids::Battery`.
-- Чтение: `BluetoothLEDevice::FromIdAsync`, служба батареи, характеристика `GattCharacteristicUuids::BatteryLevel` (0x2A19), `ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached)`, один байт.
-- Подписка: `WriteClientCharacteristicConfigurationDescriptorAsync(Notify)` + обработчик `ValueChanged`. Объект характеристики держать живым – иначе уведомления можут перестать приходить.
-- `ConnectionStatusChanged`: отключение – «–», повторное подключение – снова чтение и подписка. Резервное чтение раз в минуту.
-- Значение вне 0–100 или пустой буфер – игнорируем и пишем в лог.
-- В меню – подменю «Устройство» со списком; пустой список – пункт «Нет устройств с данными о заряде».
-
-Тесты:
-
-- Разбор байта: 0, 57, 100 – корректно; 101 и пустой буфер – ошибка.
-- Состояния «подключено – отключено – снова подключено» с поддельными событиями: что показывает иконка после каждого шага.
-
-Проверь руками:
-
-- [ ] Заряд совпадает с «Параметры – Bluetooth и устройства»
-- [ ] Выключение мыши даёт «–», включение возвращает значение в течение минуты, программа не падает
-- [ ] Мышь не разряжается заметно быстрее; если да – редее резервное чтение
-- [ ] Private Bytes с активным WinRT не больше 10 МБ
-
-### Этап 8. Настройки и автозапуск (FR-8)
-
-Сделать:
-
-- `config.rs`: структура с `#[serde(default)]`, путь – переменная окружения `APPDATA` + `taskmon\config.toml`.
-- Нет файла – значения по умолчанию. Битый файл – переименовать в `config.toml.bad`, взять умолчания, записать в лог. Значения вне диапазона (интервал меньше 500 мс и т.п.) приводятся к границе.
-- Сохранение после каждого изменения в меню: запись во временный файл и `std::fs::rename`, чтобы сбой не оставил половину файла.
-- Автозапуск: `windows-registry`, значение `taskmon` в `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` = путь из `std::env::current_exe()` в кавычках. Галочка в меню показывает фактическое состояние реестра, а не конфига.
-
-Тесты:
-
-- Сохранение и чтение дают тот же конфиг.
-- Файл с частью полей дополняется умолчаниями, битый файл даёт умолчания, неверные значения приводятся к границам. Работа с файлами – во временной папке, не в настоящем `APPDATA`.
-
-Проверь руками:
-
-- [ ] Выбор иконок и устройства сохраняется после перезагрузки
-- [ ] Автозапуск включается и выключается из меню, программа стартует после входа в Windows
-- [ ] Ручная порча `config.toml` не роняет программу
-
-### Этап 9. Релиз 0.1 (NFR-1–5)
-
-Сделать:
-
-- Иконка и версия в exe (ресурс через `winresource` в build.rs).
-- `.github/workflows/release.yml`: по тегу `v*` на `windows-latest` – `cargo build --release` и `gh release create` с `taskmon.exe`. Права токена: `contents: write` только в этом workflow.
-- README: скриншот, установка, ограничения версии 0.1 (только Bluetooth LE, один производитель GPU), про предупреждение SmartScreen и как закрепить иконки в трее.
-
-Проверь руками:
-
-- [ ] exe из релиза запускается в Windows Sandbox (там нет VC++ Redistributable)
-- [ ] Час работы: Private Bytes не больше 10 МБ; ночь: счётчик «GDI-объекты» в Диспетчере задач не растёт
-- [ ] Неделя работы без падений, в логе нет паник
-- [ ] Все пункты «MVP готов, когда» отмечены
-
-**После MVP**
-
-1. Этап 10: второй производитель GPU, сеть (`GetIfTable2`), донглы Logitech (HID++ через `hidapi`), затем Razer. Каждое устройство тестируется на реальном железе.
-2. Этап 11: температура CPU через PawnIO как необязательная функция.
-3. Этап 12: MSIX-пакет, Microsoft Store и winget, `cargo-deny` перед публикацией.
-4. Этап 13: оверлей на панели задач – только если пользователи попросят.
-
-## Как работать с Claude Code
-
-Работаем через твою [Claude-configuration](https://github.com/Illia-Ivanilov/Claude-configuration) с пресетом medium и профилем rust. Хуки уже знают Rust: rustfmt после каждой правки, clippy и тесты перед концом хода, а CI собирает проект на Windows.
-
-**Что выбрать**
-
-- Пресет **medium**: полная SPEC, этапы, planner – coder – reviewer, `/run-stage`, `/prepare-mr`, ветки `feat/*` в защищённый main. Пресет hard избыточен для одного разработчика (develop, номера задач в коммитах, qa), в lite нет этапов.
-- Профиль **rust**: команда проверки, rust-analyzer-lsp, rust-toolchain.toml, rustfmt.toml, статический CRT и CI на windows-latest уже настроены; стек, структуру и правила слоёв заполнит `/spec`.
-
-**Порядок запуска**
-
-1. Обновить клон шаблона (git pull) и прогнать `node test.mjs`.
-2. В новой папке: `node init.mjs medium --profile=rust`.
-3. `/spec`: экспортируй этот документ в Markdown, положи в папку проекта и предложи его как исходник. В SPEC и CLAUDE.md должно попасть:
-   - стек: Rust (MSVC), крейт `windows`, главный поток для окна и иконок плюс один поток для Bluetooth, без WebView, GUI-фреймворков и async-рантаймов;
-   - ограничения: без прав администратора и драйверов, только официальные API, dll грузятся динамически, никаких `unwrap()` вне тестов;
-   - команда проверки: `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`;
-   - требования FR/NFR и решения из раздела «Требования и решения для /spec», этапы из раздела «Этапы и задачи», граница MVP и список «после MVP»: твой CLAUDE.md запрещает делать то, что помечено after MVP;
-   - цели по памяти и CPU как критерии приёмки.
-4. Проверить SPEC и закоммитить её из ветки `chore/*`.
-5. Дальше по этапам: `/run-stage 2`, `/run-stage` 3 и так далее (этап 1 ты делаешь сам). planner пишет план, ты его утверждаешь, coder делает по коммиту на задачу, Stop-хук гоняет clippy и тесты, reviewer смотрит ветку.
-6. Перед `/prepare-mr` ты сам проходишь пункт «Готово, когда» этапа. Панель задач и настоящую мышь агенты не видят.
-
-**В `docs/guidelines/coding.md` дописать** два правила, которых нет в шаблоне:
-
-- WinAPI-функции сверять с learn.microsoft.com или с документацией крейта `windows` через Context7, а не писать по памяти.
-- Всё, что нельзя проверить из терминала (вид иконки, реальное устройство, утечки GDI за сутки), выписывать списком «проверь руками» и не считать задачу закрытой без твоего подтверждения.
-
-## Распространение
-
-Главный канал – Microsoft Store: для частных разработчиков регистрация бесплатная, а MSIX-пакеты Microsoft подписывает сама. Пользователи Store не увидят предупреждение SmartScreen. Азуровский Artifact Signing для частных лиц работает только в США и Канаде, поэтому не подходит.
-
-| Канал | Стоимость | Подпись | Когда |
-| --- | --- | --- | --- |
-| [GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github) | Бесплатно | Нет, будет предупреждение SmartScreen | Релиз 0.1 |
-| [Microsoft Store](https://learn.microsoft.com/en-us/windows/apps/get-started/sign-up) | Бесплатно для частного разработчика, нужен документ и селфи | Microsoft подписывает MSIX | Этап 4 |
-| [winget](https://learn.microsoft.com/en-us/windows/package-manager/package/repository) | Бесплатно, PR в winget-pkgs | Не даёт | Этап 4 |
-| [SignPath Foundation](https://signpath.org/terms) | Бесплатно для open-source | Да, но издателем значится SignPath Foundation | Если нужен подписанный exe вне Store |
-
-MSIX-пакету для Store для работы с Bluetooth LE нужна в манифесте возможность `bluetooth`.
-
-## Риски
-
-| Риск | Чем грозит | Что делаем |
+| Topic | Decision | Reason |
 | --- | --- | --- |
-| Утечка GDI-объектов при перерисовке иконок | Через сутки иконки пропадают или программа падает | Счётчик GDI-объектов в Диспетчере задач не должен расти; тест на ночь |
-| Windows скрывает новые иконки в переполнение трея | Пользователь не видит цифры после установки | При первом запуске показать подсказку, как закрепить иконки |
-| Не все BLE-устройства отдают заряд | Мышь не появляется в списке | Показывать только устройства со службой батареи, донглы – на этапе 2 |
-| Протоколы Logitech и Razer неофициальные | Новая модель может не работать | Список проверенных устройств в README, отчёты через GitHub Issues |
-| Температура CPU через PawnIO | Конфликт с античитами (FACEIT), вероятно, нужен админ | Выключено по умолчанию, ничего не устанавливаем сами |
-| Неподписанный exe с GitHub | Предупреждение SmartScreen отпугивает | Основная установка через Store |
+| Tray and menu | `Shell_NotifyIconW` and `TrackPopupMenu` directly through the `windows` crate, one hidden window | One window gets clicks, `TaskbarCreated`, timer, theme change, background-thread messages; fewer dependencies |
+| Threads | Window, icons, CPU/RAM/GPU polling on the main thread; Bluetooth on one background thread, result via `PostMessageW` | WinRT async calls take seconds and events arrive on a pool thread; the main thread must not block |
+| Drawing | GDI through `windows`, no extra crates | Already in the system |
+| CPU and RAM | `GetSystemTimes`, `GlobalMemoryStatusEx`, no `sysinfo` | Two calls instead of a heavy dependency |
+| GPU NVIDIA | `nvml-wrapper` (loads `nvml.dll` at runtime) | No dll means the source is off, no errors |
+| Config | `serde` + `toml` | Readable file, standard crates |
+| Autostart | `windows-registry`, HKCU Run | No admin |
+| Timer notification | Tray balloon (`NIF_INFO`) | No extra crate or app registration |
+| Logs | Small own logger + panic hook | No console in release, `tracing` is excessive |
+| Exe manifest | `embed-manifest` in `build.rs`: PerMonitorV2, asInvoker | Without DPI awareness icons are blurry |
+| Errors | One enum per crate, no `anyhow`, no `thiserror` | Profile guidelines |
 
-## Источники
+Open questions:
 
-- [Удалённые функции Windows 11, в том числе deskbands](https://en.wikipedia.org/wiki/List_of_features_removed_in_Windows_11)
-- [TrafficMonitor: как работает окно в панели задач](https://github.com/zhongyang219/TrafficMonitor/wiki/Taskbar-Window)
-- [kil0bit: проблема оверлея в Windows 11](https://kil0bit.blogspot.com/2026/03/im-building-successor-to.html)
-- [Shell\_NotifyIcon](https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw) и [сообщение TaskbarCreated](https://devblogs.microsoft.com/oldnewthing/20181213-00/?p=100475)
-- [Microsoft: предупреждение о WinRing0](https://support.microsoft.com/windows/security/threat-malware-protection/microsoft-defender-antivirus-alert-vulnerabledriver-winnt-winring0)
-- [PawnIO: исходники и лицензия](https://github.com/namazso/PawnIO), [блокировка FACEIT](https://github.com/namazso/PawnIO.Setup/issues/1), [подпись модулей на примере OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB/-/merge_requests/2833)
-- [NVML: запросы к устройству](https://docs.nvidia.com/deploy/nvml-api/group__nvmlDeviceQueries.html), [ADLX: метрики GPU](https://gpuopen.com/manuals/adlx/adlx-sdk-references/adlx-interfaces/performance-monitoring/iadlxgpumetrics/)
-- [Bluetooth GATT Client в Windows](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/gatt-client), [BleBatterySubscribe: почему нужна подписка](https://github.com/joelspadin/BleBatterySubscribe)
-- [Крейт windows (microsoft/windows-rs)](https://github.com/microsoft/windows-rs)
-- [Microsoft Store: бесплатная регистрация](https://blogs.windows.com/windowsdeveloper/2025/09/10/free-developer-registration-for-individual-developers-on-microsoft-store/), [Artifact Signing: страны](https://learn.microsoft.com/azure/artifact-signing/quickstart), [условия SignPath](https://signpath.org/terms)
+- How to show «100» on an icon: narrow font or as «99». Decided at stage 3 by what is readable at 100% scale (also in `docs/questions.md`).
+- Timer behaviour after computer sleep: decided at stage 5 and recorded in `docs/decisions.md`.
+
+Risks: GDI object leaks on redraw (leak test, overnight counter); Windows hides new icons in the tray overflow (show a hint on first start on how to pin them); not every BLE device exposes battery (list only devices with the battery service); unsigned exe triggers SmartScreen (documented in README; Store after MVP); `SystemUsesLightTheme` is undocumented (white text if missing).

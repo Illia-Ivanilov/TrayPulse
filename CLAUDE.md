@@ -1,26 +1,36 @@
 # TaskBar Windows
 
-{{ONE_LINE_DESCRIPTION}}. The full specification is `docs/SPEC.md` – it is the single source of truth for scope and requirements. Read the relevant section before starting any task; do not rely on memory of it.
+A lightweight Windows 10/11 tray monitor in Rust: CPU, RAM, GPU temperature, Bluetooth LE battery and a timer as tray icons with drawn digits. The full specification is `docs/SPEC.md` – it is the single source of truth for scope and requirements. Read the relevant section before starting any task; do not rely on memory of it.
 
 ## Hard constraints
 
-<!-- Replace with the project's non-negotiable rules. Defaults that fit most projects: -->
 - Never read, write or print real secrets: `.env`, `.env.*` (except `.env.example`), key files. Secrets only come from environment variables.
 - Commits and PR descriptions carry no AI attribution: no `Co-Authored-By: Claude`, no "Generated with Claude Code" lines. The author is the human git user.
-- UI texts and user-facing errors are in {{UI_LANGUAGE}}, kept in resource files (not in components). Code, comments, commits, docs are English.
+- UI texts and user-facing errors are in Russian, kept in resource files (not in components). Code, comments, commits, docs are English.
+- No administrator rights and no drivers: only official Windows APIs, `asInvoker` manifest. DLLs (`nvml.dll`) are loaded at runtime; a missing DLL disables the source without errors.
+- No `unwrap()` outside tests (`clippy::unwrap_used = "deny"`). One error enum per crate, no `anyhow` / `thiserror`.
+- No async runtime, WebView or GUI framework. Memory budget: Private Bytes ≤ 10 MB after one hour, idle CPU < 0.5%; check both when adding a dependency.
+- Windows APIs: verify signatures against learn.microsoft.com or the `windows` crate docs via Context7, never from memory.
+- What cannot be verified from the terminal (icon look, real device, GDI leaks over a day) goes into a "check by hand" list; the task is not closed without the user's confirmation.
 - Thresholds, limits, prices and other tunables are configuration, never hardcoded.
 - Do not implement anything the spec marks "after MVP" / out of scope.
 
 ## Stack and layout
 
-{{STACK}}
+Rust (MSVC, edition 2024), single binary crate `taskmon`, official `windows` crate for Win32 and WinRT, static CRT. Main thread: hidden window, message loop, 1 s timer, icons and CPU/RAM/GPU polling. One background thread for Bluetooth, results via `PostMessageW`.
 
 ```
-{{DIRECTORY_LAYOUT}}
-docs/           SPEC.md, tasks/, decisions.md, questions.md, guidelines/
+src/main.rs        entry, single instance, window, message loop
+src/app.rs         state, tick and menu command handling
+src/tray.rs        Shell_NotifyIconW, menu, notifications
+src/render.rs      text to HICON (GDI), pure formatting
+src/config.rs      TOML, defaults, autostart
+src/log.rs         file logger, panic hook
+src/sources/       cpu.rs, mem.rs, gpu.rs, ble.rs, timer.rs
+docs/              SPEC.md, tasks/, decisions.md, questions.md, guidelines/
 ```
 
-{{LAYERING_RULES, e.g. "Business logic lives in packages/core; route handlers stay thin."}}
+Created as needed, not up front. OS calls live in thin wrappers; computation lives in pure functions testable without hardware. Sources do not know about the tray; the tray does not know about sources.
 
 ## Commands
 
@@ -42,7 +52,7 @@ Work is done per stage (spec "Stages" section) and per requirement ID (e.g. `FR-
 2. **coder** implements one task at a time with its tests, one commit per task (code + tests).
 3. **reviewer** reviews the whole branch before the merge request, including that every acceptance criterion has a passing test.
 
-Use `/agents` roles via subagents. At stage 0 only the coder is used. `/spec` interviews the user and writes or extends `docs/SPEC.md`; `/run-stage <stage|ID>` drives the whole loop; `/prepare-mr` gets a branch ready for review.
+Use `/agents` roles via subagents. Stage 1 (environment) is manual and done; `/run-stage` starts at stage 2. `/spec` interviews the user and writes or extends `docs/SPEC.md`; `/run-stage <stage|ID>` drives the whole loop; `/prepare-mr` gets a branch ready for review.
 
 ## When to stop and ask
 
