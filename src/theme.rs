@@ -7,7 +7,6 @@ const WHITE: u32 = 0xFF_FFFF;
 const BLACK: u32 = 0x00_0000;
 
 /// Icon text colour (0xRRGGBB): `Some(0)` or `None` (unknown) is white, any other value is black.
-#[cfg_attr(not(test), allow(dead_code))] // used from S3-T5
 pub fn text_color(light: Option<u32>) -> u32 {
     match light {
         Some(0) | None => WHITE,
@@ -17,7 +16,6 @@ pub fn text_color(light: Option<u32>) -> u32 {
 
 /// `SystemUsesLightTheme` (taskbar theme) from the registry; `None` on any error.
 /// The value is widely used but undocumented, hence the white-text fallback in `text_color`.
-#[cfg_attr(not(test), allow(dead_code))] // used from S3-T5
 pub fn read_light_theme() -> Option<u32> {
     let mut data: u32 = 0;
     let mut size = size_of::<u32>() as u32;

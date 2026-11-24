@@ -70,13 +70,17 @@ unsafe extern "system" fn wnd_proc(
     });
     match event {
         Some(Event::TaskbarCreated) => {
-            STATE.with_borrow(|s| {
-                if let Some(s) = s {
-                    for id in ICON_IDS {
-                        if let Err(e) = tray::add(hwnd, id, &s.icon, text::TRAY_TIP) {
-                            log::log("ERROR", &e.to_string());
-                        }
-                    }
+            STATE.with_borrow_mut(|s| {
+                if let Some(Err(e)) = s.as_mut().map(|s| s.readd(hwnd, &ICON_IDS, text::TRAY_TIP)) {
+                    log::log("ERROR", &e.to_string());
+                }
+            });
+            return LRESULT(0);
+        }
+        Some(Event::StyleChanged) => {
+            STATE.with_borrow_mut(|s| {
+                if let Some(Err(e)) = s.as_mut().map(|s| s.restyle(hwnd, &ICON_IDS)) {
+                    log::log("ERROR", &e.to_string());
                 }
             });
             return LRESULT(0);
@@ -147,19 +151,16 @@ fn run() -> Result<(), Error> {
         return Ok(());
     };
     let hwnd = create_window()?;
-    let icon = render::OwnedIcon::stock()?;
+    // SAFETY: static NUL-terminated name.
+    let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    let state = State::new(taskbar_created)?;
     for id in ICON_IDS {
         // A failed add is not fatal: TaskbarCreated re-adds the icons.
-        if let Err(e) = tray::add(hwnd, id, &icon, text::TRAY_TIP) {
+        if let Err(e) = tray::add(hwnd, id, &state.icon, text::TRAY_TIP) {
             log::log("ERROR", &e.to_string());
         }
     }
-    // SAFETY: static NUL-terminated name.
-    let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-    STATE.set(Some(State {
-        taskbar_created,
-        icon,
-    }));
+    STATE.set(Some(state));
     let mut msg = MSG::default();
     // SAFETY: standard message loop; `msg` is a valid out pointer. Returns 0 on WM_QUIT, -1 on error.
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {

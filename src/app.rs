@@ -1,9 +1,14 @@
 //! Application state and message classification (pure, testable without a window).
 
-use crate::render::OwnedIcon;
-use crate::tray::WM_TRAY;
-use windows::Win32::Foundation::{LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{WM_COMMAND, WM_CONTEXTMENU};
+use crate::error::Error;
+use crate::render::{self, OwnedIcon};
+use crate::tray::{self, WM_TRAY};
+use crate::{log, theme};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SM_CXSMICON, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_SETTINGCHANGE,
+};
 
 /// What a window message means for the app.
 #[derive(Debug, PartialEq, Eq)]
@@ -16,6 +21,8 @@ pub enum Event {
         y: i32,
     },
     Command(MenuCommand),
+    /// Display or system setting changed; icon size or theme colour may differ.
+    StyleChanged,
 }
 
 /// Items of the context menu; ids are the `WM_COMMAND` identifiers.
@@ -48,15 +55,88 @@ pub fn classify(msg: u32, wparam: WPARAM, lparam: LPARAM, taskbar_created: u32) 
             x: (wparam.0 & 0xFFFF) as u16 as i16 as i32,
             y: ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32,
         }),
+        // Any setting change (incl. ImmersiveColorSet) re-reads the style; see docs/decisions.md.
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => Some(Event::StyleChanged),
         WM_COMMAND => MenuCommand::from_id((wparam.0 & 0xFFFF) as u16).map(Event::Command),
         _ => None,
     }
+}
+
+/// How icons are drawn: pixel size and text colour (0xRRGGBB).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Style {
+    pub size: i32,
+    pub color: u32,
+}
+
+/// Small-icon size at the system DPI (per spec) and the colour for the current theme.
+pub fn current_style() -> Style {
+    // SAFETY: plain queries without arguments or pointers.
+    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
+    Style {
+        size,
+        color: theme::text_color(theme::read_light_theme()),
+    }
+}
+
+/// Calls `apply` with `new` first and drops the old icon only afterwards (FR-2 AC6). An `apply`
+/// error is logged and `new` is kept anyway: `TaskbarCreated` adds it again.
+pub fn replace_icon(
+    slot: &mut OwnedIcon,
+    new: OwnedIcon,
+    apply: impl FnOnce(&OwnedIcon) -> Result<(), Error>,
+) {
+    if let Err(e) = apply(&new) {
+        log::log("ERROR", &e.to_string());
+    }
+    *slot = new; // drops the old icon
 }
 
 /// State reachable from the window procedure.
 pub struct State {
     pub taskbar_created: u32,
     pub icon: OwnedIcon,
+    pub style: Style,
+    /// Text currently drawn into the icon.
+    pub text: String,
+}
+
+impl State {
+    pub fn new(taskbar_created: u32) -> Result<State, Error> {
+        let style = current_style();
+        let text = render::format_value(None);
+        let icon = render::icon(&text, style.size, style.color)?;
+        Ok(State {
+            taskbar_created,
+            icon,
+            style,
+            text,
+        })
+    }
+
+    /// Re-reads the style and redraws the icon in place (`NIM_MODIFY`) only if it changed.
+    pub fn restyle(&mut self, hwnd: HWND, ids: &[u32]) -> Result<(), Error> {
+        let style = current_style();
+        if style == self.style {
+            return Ok(());
+        }
+        let new = render::icon(&self.text, style.size, style.color)?;
+        self.style = style;
+        replace_icon(&mut self.icon, new, |icon| {
+            ids.iter().try_for_each(|&id| tray::modify(hwnd, id, icon))
+        });
+        Ok(())
+    }
+
+    /// Explorer restarted: redraw with the current style and add every icon again.
+    pub fn readd(&mut self, hwnd: HWND, ids: &[u32], tip: &str) -> Result<(), Error> {
+        self.style = current_style();
+        self.icon = render::icon(&self.text, self.style.size, self.style.color)?;
+        for &id in ids {
+            tray::add(hwnd, id, &self.icon, tip)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -102,6 +182,47 @@ mod tests {
             Some(Event::Command(MenuCommand::Exit))
         );
         assert_eq!(classify(WM_COMMAND, WPARAM(999), LPARAM(0), 0xC123), None);
+    }
+
+    #[test]
+    fn fr_2_ac5_display_and_setting_change_map_to_style_changed() {
+        for msg in [WM_DISPLAYCHANGE, WM_SETTINGCHANGE] {
+            assert_eq!(
+                classify(msg, WPARAM(0), LPARAM(0), 0xC123),
+                Some(Event::StyleChanged)
+            );
+        }
+    }
+
+    #[test]
+    fn fr_2_ac6_old_icon_destroyed_after_modify() {
+        use windows::Win32::Graphics::Gdi::DeleteObject;
+        use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+        let _g = render::gdi_lock();
+        let valid = |h| {
+            let mut info = ICONINFO::default();
+            // SAFETY: GetIconInfo validates the handle; returned bitmaps are freed right here.
+            let ok = unsafe { GetIconInfo(h, &mut info) }.is_ok();
+            if ok {
+                // SAFETY: bitmaps from GetIconInfo belong to the caller.
+                unsafe {
+                    let _ = DeleteObject(info.hbmMask.into());
+                    let _ = DeleteObject(info.hbmColor.into());
+                }
+            }
+            ok
+        };
+        let mut slot = render::icon("1", 16, 0xFF_FFFF).expect("icon");
+        let old = slot.handle();
+        let new = render::icon("2", 16, 0xFF_FFFF).expect("icon");
+        let new_raw = new.handle();
+        replace_icon(&mut slot, new, |n| {
+            assert_eq!(n.handle(), new_raw);
+            assert!(valid(old), "old icon must still exist during modify");
+            Ok(())
+        });
+        assert!(!valid(old));
+        assert!(valid(slot.handle()));
     }
 
     #[test]

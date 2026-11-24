@@ -5,7 +5,7 @@ use crate::render::OwnedIcon;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_SETVERSION,
+    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
     NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -97,6 +97,16 @@ pub fn add(hwnd: HWND, id: u32, icon: &OwnedIcon, tip: &str) -> Result<(), Error
             return Err(e.into());
         }
     }
+    Ok(())
+}
+
+/// Replaces the picture of an existing icon (`NIM_MODIFY`, icon only).
+pub fn modify(hwnd: HWND, id: u32, icon: &OwnedIcon) -> Result<(), Error> {
+    let mut nid = data(hwnd, id);
+    nid.uFlags = NIF_ICON;
+    nid.hIcon = icon.handle();
+    // SAFETY: `nid` is initialised with the right cbSize and outlives the call.
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid).ok()? };
     Ok(())
 }
 

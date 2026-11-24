@@ -10,3 +10,5 @@ One line each: date – decision – reason.
 2026-11-24 – A failed `tray::add` at start is logged, not fatal – `TaskbarCreated` re-adds the icons; a start without an icon is better than no process.
 2026-11-24 – `NO_VALUE` («–») stays in `src/render.rs`, not `text.rs` – `render.rs` is compiled alone into `examples/dump_icons.rs` via `#[path]` and cannot import `crate::text`; a re-export in `text.rs` would be an unused import until stage 4.
 2026-11-24 – `render::center_rows` centres the lit rows vertically after drawing (added in S3-T3 together with the AND-mask fix) – `DrawTextW` centres the line box, so digits and «–» sat off-centre.
+2026-11-24 – Every `WM_SETTINGCHANGE` / `WM_DISPLAYCHANGE` re-reads icon size and colour and redraws only if they changed (Q1 option a) – no unsafe `lparam` string compare for `ImmersiveColorSet`, one cheap registry read.
+2026-11-24 – Icon size uses `GetDpiForSystem` per spec (fixed at sign-in); a scale change may need sign-out to take effect. `OwnedIcon::stock()` removed, the runtime icon is always drawn.

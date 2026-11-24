@@ -69,7 +69,7 @@ Estimated total is ~670 changed lines, over the 400–500 limit, so the stage sh
 - **Depends on**: S3-T2.
 - **Check by hand**: open the PNGs; digits are centred and not clipped, «100» fits (input for S3-T6).
 
-### S3-T4 – Theme colour from `SystemUsesLightTheme` (done)
+### S3-T4 – Theme colour from `SystemUsesLightTheme` (done, 722eeae)
 - **Files**: `src/theme.rs` (new; render is already past ~300 lines), `src/main.rs` (`mod theme;`), `Cargo.toml` (feature `Win32_System_Registry`).
 - **What**:
   - Pure `text_color(light: Option<u32>) -> u32` (RGB): `Some(0)` or `None` → white, any other value → black.
@@ -81,7 +81,7 @@ Estimated total is ~670 changed lines, over the 400–500 limit, so the stage sh
 - **Covers**: FR-2 AC7 (colour logic and read).
 - **Depends on**: S3-T1 (MR 2 starts here).
 
-### S3-T5 – Drawn icon in the tray, redraw on DPI / settings / Explorer restart
+### S3-T5 – Drawn icon in the tray, redraw on DPI / settings / Explorer restart (done)
 - **Files**: `src/tray.rs` (`modify(hwnd, id, icon)` with `NIM_MODIFY` + `NIF_ICON`), `src/app.rs`, `src/main.rs`, `Cargo.toml` (feature `Win32_UI_HiDpi`).
 - **What**:
   - `Style { size: i32, color: u32 }`; `current_style()` = `GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem())` + `text_color(read_light_theme())`.
