@@ -81,7 +81,7 @@ Estimated total is ~670 changed lines, over the 400–500 limit, so the stage sh
 - **Covers**: FR-2 AC7 (colour logic and read).
 - **Depends on**: S3-T1 (MR 2 starts here).
 
-### S3-T5 – Drawn icon in the tray, redraw on DPI / settings / Explorer restart (done)
+### S3-T5 – Drawn icon in the tray, redraw on DPI / settings / Explorer restart (done, 2320e9d)
 - **Files**: `src/tray.rs` (`modify(hwnd, id, icon)` with `NIM_MODIFY` + `NIF_ICON`), `src/app.rs`, `src/main.rs`, `Cargo.toml` (feature `Win32_UI_HiDpi`).
 - **What**:
   - `Style { size: i32, color: u32 }`; `current_style()` = `GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem())` + `text_color(read_light_theme())`.
@@ -98,7 +98,7 @@ Estimated total is ~670 changed lines, over the 400–500 limit, so the stage sh
 - **Depends on**: S3-T2, S3-T4.
 - **Check by hand**: «–» is shown instead of the stock icon; switching Settings → Personalization → Colors → "Choose your Windows mode" between light and dark recolours it without restart; changing scale (100/150/200%) and restarting Explorer gives a sharp icon of the right size; after `taskkill /f /im explorer.exe` + `start explorer.exe` the drawn icon returns.
 
-### S3-T6 – Resolve «100», manual readability check (AC8, NFR-4)
+### S3-T6 – Resolve «100», manual readability check (AC8, NFR-4) (done, decision deferred to stage 4)
 - **Files**: `docs/decisions.md`, `docs/questions.md` (mark the «100» question resolved), and only if «100» is unreadable: `src/render.rs` (`format_value` clamps to «99») plus the updated `fr_2_ac1_format_value` expectation (spec AC1 still lists 100 as a tested input).
 - **What**: the user judges the `dump_icons` output and the live tray; the decision (narrow «100» or «99») is written to `docs/decisions.md`.
 - **Tests**: none new unless the clamp is chosen (then the AC1 test changes in the same commit).
