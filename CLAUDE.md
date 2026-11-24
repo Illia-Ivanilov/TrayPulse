@@ -1,4 +1,4 @@
-# {{PROJECT_NAME}}
+# TaskBar Windows
 
 {{ONE_LINE_DESCRIPTION}}. The full specification is `docs/SPEC.md` – it is the single source of truth for scope and requirements. Read the relevant section before starting any task; do not rely on memory of it.
 
@@ -25,13 +25,14 @@ docs/           SPEC.md, tasks/, decisions.md, questions.md, guidelines/
 ## Commands
 
 ```
-pnpm install
-pnpm dev
+cargo fetch
+cargo build   # once up front: a cold build is slow and must not happen first inside the Stop hook
+cargo run
 ```
 
-**Check command** (agents and skills run it before every commit; the only place to change it): `pnpm lint && pnpm typecheck && pnpm test`
+**Check command** (agents and skills run it before every commit; the only place to change it): `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
 
-(Update this section as the scripts are actually created. The Stop hook runs the `typecheck` and `test:fast`/`test` scripts from package.json when they exist, with the package manager of the lockfile.)
+(The Stop hook runs `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` when `.rs` or Cargo files changed, in the folder of `Cargo.toml` (root or `src-tauri/`). A timeout only warns, it does not block.)
 
 ## Workflow
 
@@ -39,10 +40,9 @@ Work is done per stage (spec "Stages" section) and per requirement ID (e.g. `FR-
 
 1. **planner** splits a requirement into atomic tasks `S<stage>-T<n>` in `docs/tasks/s<stage>-<id>.md`, each with its own tests. Wait for the user to approve the plan.
 2. **coder** implements one task at a time with its tests, one commit per task (code + tests).
-3. **qa** runs once per requirement, after its last task: runs the suite and checks every acceptance criterion is covered; gaps go back to the coder.
-4. **reviewer** reviews the whole branch before the merge request.
+3. **reviewer** reviews the whole branch before the merge request, including that every acceptance criterion has a passing test.
 
-Use `/agents` roles via subagents; do not skip qa for logic changes. At stage 0 only coder + qa are used. `/spec` interviews the user and writes or extends `docs/SPEC.md`; `/run-stage <stage|ID>` drives the whole loop; `/prepare-mr` gets a branch ready for review.
+Use `/agents` roles via subagents. At stage 0 only the coder is used. `/spec` interviews the user and writes or extends `docs/SPEC.md`; `/run-stage <stage|ID>` drives the whole loop; `/prepare-mr` gets a branch ready for review.
 
 ## When to stop and ask
 
@@ -59,13 +59,13 @@ Small decisions that do not need approval go to `docs/decisions.md` (date, decis
 
 ## Git
 
-`main` stable (finished stages only, tagged) · `develop` integration, must always build and pass tests · `feat/<id>-<slug>` short branches from fresh `develop` (e.g. `feat/fr-4-3-search`), one per requirement or a complete part of it; `chore/<slug>` for setup work.
-One commit per atomic task, Conventional Commits with task id: `feat(search): tsvector migration (S3-T12)`.
-One MR per branch into `develop`, ideally under 400–500 changed lines, regular merge commit; do not rebase. Push only to your own branch; never to `main`/`develop`; never force-push shared branches. Merges are done by humans.
+`main` must always build and pass the check command · `feat/<id>-<slug>` short branches from fresh `main` (e.g. `feat/fr-4-3-search`), one per requirement or a complete part of it; `chore/<slug>` for setup work.
+One commit per atomic task, Conventional Commits: `feat(search): tsvector migration`.
+One MR/PR per branch into `main`, ideally under 400–500 changed lines, regular merge commit; do not rebase. Push only to your own branch; never to `main`; never force-push shared branches. Merges are done by humans.
 
 ## Tools
 
-- **TypeScript LSP** (plugin `typescript-lsp`, enabled in `.claude/settings.json`): use it first to find definitions, references/callers and type errors; fall back to Grep/Glob for text search, non-TS files, or when the LSP is not available (say so).
+- **Rust LSP** (plugin `rust-analyzer-lsp`, enabled in `.claude/settings.json`; needs `rustup component add rust-analyzer`): use it first to find definitions, references/callers and type errors; fall back to Grep/Glob for text search, non-Rust files, or when the LSP is not available (say so).
 - **Context7** (MCP): fetch current library docs with Context7 before writing code against their APIs. Do not rely on remembered APIs. If it is not connected, say so.
 
 ## Guidelines

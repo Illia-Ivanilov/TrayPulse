@@ -1,11 +1,6 @@
 {
     "permissions": {
         "allow": [
-            "Bash(pnpm install)",
-            "Bash(pnpm lint)",
-            "Bash(pnpm typecheck)",
-            "Bash(pnpm test:*)",
-            "Bash(pnpm dev)",
             "Bash(git status:*)",
             "Bash(git diff)",
             "Bash(git diff --stat)",
@@ -13,15 +8,26 @@
             "Bash(git log --oneline)",
             "Bash(git branch)",
             "Bash(git branch --show-current)",
-            "PowerShell(pnpm lint)",
-            "PowerShell(pnpm typecheck)",
-            "PowerShell(pnpm test:*)",
             "PowerShell(git status:*)",
             "PowerShell(git diff)",
             "PowerShell(git diff --stat)",
             "PowerShell(git diff --staged)",
             "PowerShell(git log --oneline)",
-            "mcp__context7__*"
+            "mcp__context7__*",
+            "Bash(cargo fetch)",
+            "Bash(cargo build:*)",
+            "Bash(cargo check:*)",
+            "Bash(cargo clippy:*)",
+            "Bash(cargo test:*)",
+            "Bash(cargo fmt:*)",
+            "Bash(cargo run)",
+            "PowerShell(cargo fetch)",
+            "PowerShell(cargo build:*)",
+            "PowerShell(cargo check:*)",
+            "PowerShell(cargo clippy:*)",
+            "PowerShell(cargo test:*)",
+            "PowerShell(cargo fmt:*)",
+            "PowerShell(cargo run)"
         ],
         "deny": [
             "Read(./.env)",
@@ -31,7 +37,10 @@
             "Bash(rm -rf:*)"
         ]
     },
-    "attribution": { "commit": "", "pr": "" },
+    "attribution": {
+        "commit": "",
+        "pr": ""
+    },
     "includeCoAuthoredBy": false,
     "hooks": {
         "PreToolUse": [
@@ -79,25 +88,8 @@
         ]
     },
     "enabledPlugins": {
-        "typescript-lsp@claude-plugins-official": true,
-        "modern-web-guidance@googlechrome": true,
-        "impeccable@impeccable": true,
-        "frontend-design@claude-plugins-official": true,
         "security-guidance@claude-plugins-official": true,
-        "playwright@claude-plugins-official": true
+        "rust-analyzer-lsp@claude-plugins-official": true
     },
-    "extraKnownMarketplaces": {
-        "impeccable": {
-            "source": {
-                "source": "github",
-                "repo": "pbakaus/impeccable"
-            }
-        },
-        "googlechrome": {
-            "source": {
-                "source": "github",
-                "repo": "GoogleChrome/modern-web-guidance"
-            }
-        }
-    }
+    "extraKnownMarketplaces": {}
 }

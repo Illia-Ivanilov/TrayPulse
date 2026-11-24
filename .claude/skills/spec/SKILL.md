@@ -7,15 +7,13 @@ disable-model-invocation: true
 
 # spec
 
-Turn the user's idea into `docs/SPEC.md` that planner, coder, qa and reviewer can work from. You interview, analyze, and write; you do not write code.
+Turn the user's idea into `docs/SPEC.md` that planner, coder and reviewer can work from. You interview, analyze, and write; you do not write code.
 
 Talk to the user in their language. Write `docs/` and `CLAUDE.md` in English (project rule), quoting user-facing texts in the UI language.
 
 ## 0. Start
 
 - If `docs/SPEC.md` already has real content (not the template stub), read it and `CLAUDE.md`, and go to step 2 to fill the gaps instead of starting over.
-- Read `.claude/template.json`. If `profile` is `generic`, fill the `{{…}}` commands in `CLAUDE.md` for the chosen stack and tell the user which language-server plugin fits it. If the idea is a website or web app, tell the user to switch with `node init.mjs --into <this repo> --profile=web` from the template clone.
-- If `profile` is `rust`, the commands, the Rust LSP plugin and the toolchain files are already set: still fill `{{STACK}}`, the layout and the layering rules, and ask whether a Windows-only build is intended. A website or web app still means the `web` profile.
 - Otherwise ask one open question (skip it if `$ARGUMENTS` already describes the project): what the project is, who it is for, what problem it solves, and anything already decided (stack, deadline, examples they like). Let them answer freely.
 
 ## 1. Analyze

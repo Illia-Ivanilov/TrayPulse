@@ -1,7 +1,0 @@
-.claude/agents/planner.md
-.claude/agents/qa.md
-.claude/skills/run-stage
-.claude/skills/prepare-mr
-docs/SPEC.md
-docs/tasks
-docs/questions.md
