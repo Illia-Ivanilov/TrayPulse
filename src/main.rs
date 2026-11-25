@@ -4,6 +4,7 @@ mod app;
 mod error;
 mod log;
 mod render;
+mod sources;
 mod text;
 mod theme;
 mod tray;
