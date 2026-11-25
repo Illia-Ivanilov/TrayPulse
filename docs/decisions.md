@@ -23,3 +23,4 @@ One line each: date – decision – reason.
 2026-11-25 – Poll interval is `const POLL_INTERVAL_MS = 1000` in `app.rs` until config at stage 8 (Q4 option a) – FR-8 scope, same as the stage 3 drawing constants.
 2026-11-25 – «100» stays condensed on the icon, `format_value` is not clamped to «99» – the user judged live values in the tray at 100% scale and accepted it; closes the stage 3 deferral.
 2026-11-25 – Single digits are drawn larger than two-digit values (`HEIGHT_EIGHTHS_1` vs `HEIGHT_EIGHTHS_N`) – by design, two glyphs need the width; the user saw the difference in the live tray and accepted it.
+2026-11-25 – The old `%LOCALAPPDATA%\taskmon` folder and the `Local\taskmon-single-instance` mutex are abandoned by the rename – nothing migrates; delete the old log folder by hand.

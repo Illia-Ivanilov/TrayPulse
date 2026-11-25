@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
-/// `%LOCALAPPDATA%\taskmon\taskmon.log`; `None` when the variable is unset.
+/// `%LOCALAPPDATA%\traypulse\traypulse.log`; `None` when the variable is unset.
 fn default_path() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")?;
-    Some(PathBuf::from(base).join("taskmon").join("taskmon.log"))
+    Some(PathBuf::from(base).join("traypulse").join("traypulse.log"))
 }
 
 fn format_line(t: &SYSTEMTIME, level: &str, msg: &str) -> String {
@@ -95,13 +95,13 @@ mod tests {
     }
 
     fn temp_dir(test: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("taskmon-test-{}-{test}", std::process::id()))
+        std::env::temp_dir().join(format!("traypulse-test-{}-{test}", std::process::id()))
     }
 
     #[test]
     fn log_appends_lines_to_file_in_temp_dir() {
         let dir = temp_dir("append");
-        let path = dir.join("sub").join("taskmon.log");
+        let path = dir.join("sub").join("traypulse.log");
         write_line(&path, "one");
         write_line(&path, "two");
         let text = fs::read_to_string(&path).expect("log file");
@@ -116,7 +116,7 @@ mod tests {
         let _ = fs::create_dir_all(&dir);
         let blocker = dir.join("file");
         fs::write(&blocker, "x").expect("blocker");
-        write_line(&blocker.join("taskmon.log"), "line");
+        write_line(&blocker.join("traypulse.log"), "line");
         let _ = fs::remove_dir_all(&dir);
     }
 }

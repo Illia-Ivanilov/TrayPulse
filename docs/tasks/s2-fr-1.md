@@ -21,7 +21,7 @@ Estimated total is ~650 changed lines, over the 400–500 limit, so the stage sh
 - **What**:
   - `build.rs` embeds a manifest with PerMonitorV2 DPI awareness and `asInvoker` via `embed-manifest`.
   - `src/error.rs`: the crate's one `Error` enum with `Display` and `From<windows::core::Error>` (grows in later tasks).
-  - In `main.rs`: RAII `SingleInstance` around the named mutex. `acquire(name) -> Result<Option<SingleInstance>, Error>`: `CreateMutexW`, then `GetLastError() == ERROR_ALREADY_EXISTS` means `None`. `Drop` calls `CloseHandle`. The name `Local\taskmon-single-instance` is passed in by `main` (tests use their own names). `main` returns silently when `None`.
+  - In `main.rs`: RAII `SingleInstance` around the named mutex. `acquire(name) -> Result<Option<SingleInstance>, Error>`: `CreateMutexW`, then `GetLastError() == ERROR_ALREADY_EXISTS` means `None`. `Drop` calls `CloseHandle`. The name `Local\traypulse-single-instance` is passed in by `main` (tests use their own names). `main` returns silently when `None`.
   - Verify `CreateMutexW` / `GetLastError` signatures in the `windows` crate docs (Context7) before writing.
 - **Tests (unit, `#[cfg(test)]` in `main.rs`)**, mutex names include `std::process::id()` and the test name so parallel tests do not collide:
   - `fr_1_1_second_acquire_reports_existing` – first `acquire` gives `Some`, second with the same name gives `None` (a named mutex reports `ERROR_ALREADY_EXISTS` inside one process too).
@@ -34,7 +34,7 @@ Estimated total is ~650 changed lines, over the 400–500 limit, so the stage sh
 ### S2-T2 – File logger and panic hook (done, b323e1c)
 - **Files**: `src/log.rs` (new), `src/main.rs`, `Cargo.toml` (one more `windows` feature for `GetLocalTime` if used).
 - **What**:
-  - Log file `%LOCALAPPDATA%\taskmon\taskmon.log` (path from the `LOCALAPPDATA` environment variable); directory created if missing; lines appended.
+  - Log file `%LOCALAPPDATA%\traypulse\traypulse.log` (path from the `LOCALAPPDATA` environment variable); directory created if missing; lines appended.
   - Pure `format_line(time, level, msg) -> String` (local time from `GetLocalTime`, formatted `YYYY-MM-DD HH:MM:SS LEVEL msg`).
   - A writer that takes the file path as an argument, so tests use a temp folder (`std::env::temp_dir()` + unique subfolder), never the real `LOCALAPPDATA`.
   - Logging failures (no env var, read-only folder) are swallowed: the program must not fail because of the log.
@@ -48,7 +48,7 @@ Estimated total is ~650 changed lines, over the 400–500 limit, so the stage sh
 - **Done**: check command green; running the debug exe creates the log file with a start line.
 - **Covers**: "Also at this stage": file logger and panic hook.
 - **Depends on**: S2-T1 (error enum, `windows` dependency).
-- **Check by hand**: after one run, `%LOCALAPPDATA%\taskmon\taskmon.log` exists and has a start line.
+- **Check by hand**: after one run, `%LOCALAPPDATA%\traypulse\traypulse.log` exists and has a start line.
 
 ### S2-T3 – Hidden window, message loop, static tray icon (done, 99e9672)
 - **Files**: `src/main.rs` (window class, hidden top-level window, `GetMessageW` loop), `src/tray.rs` (new), `Cargo.toml` (features `Win32_UI_WindowsAndMessaging`, `Win32_UI_Shell`, `Win32_System_LibraryLoader` as needed).
@@ -56,7 +56,7 @@ Estimated total is ~650 changed lines, over the 400–500 limit, so the stage sh
   - Hidden top-level window (not `HWND_MESSAGE`, see FR-1.2), never shown.
   - `tray.rs`: `add(hwnd, id, icon, tip)` and `delete(hwnd, id)` over `Shell_NotifyIconW` with `NIM_ADD` + `NIM_SETVERSION` (`NOTIFYICON_VERSION_4`), callback message `WM_APP + 1`, own `uID` per icon. Icon ids kept in one slice/const list in the caller so later stages add entries.
   - RAII `OwnedIcon` (`Drop` → `DestroyIcon`). The static icon is `CopyIcon(LoadIconW(None, IDI_APPLICATION))`, an owned copy that may be destroyed (a shared `LoadIconW` handle must not be). Verify on learn.microsoft.com.
-  - Tooltip text comes from the resource module (see Q1), e.g. `taskmon`.
+  - Tooltip text comes from the resource module (see Q1), e.g. `traypulse`.
   - `NIM_DELETE` for every icon on `WM_DESTROY`, then `PostQuitMessage(0)`. (No menu yet; closing is via the debugger / Task Manager until S2-T5.)
 - **Tests (unit)**:
   - `fr_1_2_owned_icon_destroyed_on_drop` – `CopyIcon` of a stock icon, drop it, `GetIconInfo` on the old handle fails.

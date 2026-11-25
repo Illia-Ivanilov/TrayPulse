@@ -124,7 +124,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "taskmon"
+name = "traypulse"
 version = "0.1.0"
 dependencies = [
  "embed-manifest",
