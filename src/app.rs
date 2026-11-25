@@ -37,17 +37,27 @@ pub const POLL_INTERVAL_MS: u32 = 1000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
     Exit,
+    ToggleCpu,
+    ToggleRam,
 }
 
 impl MenuCommand {
     pub const fn id(self) -> u16 {
         match self {
             MenuCommand::Exit => 1,
+            MenuCommand::ToggleCpu => 2,
+            MenuCommand::ToggleRam => 3,
         }
     }
 
     pub fn from_id(id: u16) -> Option<MenuCommand> {
-        [MenuCommand::Exit].into_iter().find(|c| c.id() == id)
+        [
+            MenuCommand::Exit,
+            MenuCommand::ToggleCpu,
+            MenuCommand::ToggleRam,
+        ]
+        .into_iter()
+        .find(|c| c.id() == id)
     }
 }
 
@@ -181,6 +191,18 @@ impl State {
             cpu_failed: false,
             mem_failed: false,
         })
+    }
+
+    /// Flips the metric's visibility and returns the new value. `None` if refused: the last
+    /// visible icon stays (Q1), otherwise there would be no menu left to exit from.
+    pub fn toggle(&mut self, metric: Metric) -> Option<bool> {
+        let shown = self.slots.iter().filter(|s| s.visible).count();
+        let slot = &mut self.slots[metric as usize];
+        if slot.visible && shown == 1 {
+            return None;
+        }
+        slot.visible = !slot.visible;
+        Some(slot.visible)
     }
 
     /// Samples CPU and RAM and updates both icons. A failed read shows «–» and is logged once.
@@ -496,6 +518,49 @@ mod tests {
         assert!(failed);
         assert_eq!(note(&mut failed, Ok::<_, Error>(2)), Some(2));
         assert!(!failed);
+    }
+
+    #[test]
+    fn fr_4_menu_commands_round_trip() {
+        let all = [
+            MenuCommand::Exit,
+            MenuCommand::ToggleCpu,
+            MenuCommand::ToggleRam,
+        ];
+        for c in all {
+            assert_eq!(MenuCommand::from_id(c.id()), Some(c));
+            assert_eq!(
+                classify(WM_COMMAND, WPARAM(c.id() as usize), LPARAM(0), 0xC123),
+                Some(Event::Command(c))
+            );
+        }
+        assert!(
+            all.iter()
+                .all(|a| all.iter().filter(|b| a.id() == b.id()).count() == 1)
+        );
+    }
+
+    #[test]
+    fn fr_4_toggle_visibility() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(0).expect("state");
+        assert_eq!(state.toggle(Metric::Cpu), Some(false));
+        assert_eq!(state.toggle(Metric::Ram), None);
+        assert!(state.slots[Metric::Ram as usize].visible);
+        assert_eq!(state.toggle(Metric::Cpu), Some(true));
+    }
+
+    #[test]
+    fn fr_4_hidden_slot_updates_without_apply() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(0).expect("state");
+        assert_eq!(state.toggle(Metric::Cpu), Some(false));
+        state
+            .update_to(Metric::Cpu, "42".into(), "tip".into(), |_, _, _| {
+                panic!("apply on a hidden slot")
+            })
+            .expect("update");
+        assert_eq!(state.slots[Metric::Cpu as usize].text, "42");
     }
 
     #[test]

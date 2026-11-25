@@ -94,11 +94,44 @@ unsafe extern "system" fn wnd_proc(
             return LRESULT(0);
         }
         Some(Event::ShowMenu { x, y }) => {
-            let items = [(MenuCommand::Exit.id(), text::MENU_EXIT)];
+            let shown = |m: Metric| {
+                STATE.with_borrow(|s| s.as_ref().is_none_or(|s| s.slots[m as usize].visible))
+            };
+            let items = [
+                (
+                    MenuCommand::ToggleCpu.id(),
+                    text::MENU_CPU,
+                    shown(Metric::Cpu),
+                ),
+                (
+                    MenuCommand::ToggleRam.id(),
+                    text::MENU_RAM,
+                    shown(Metric::Ram),
+                ),
+                (MenuCommand::Exit.id(), text::MENU_EXIT, false),
+            ];
             match tray::OwnedMenu::new(&items) {
                 Ok(menu) => tray::show_menu(hwnd, &menu, x, y),
                 Err(e) => log::log("ERROR", &e.to_string()),
             }
+            return LRESULT(0);
+        }
+        Some(Event::Command(c @ (MenuCommand::ToggleCpu | MenuCommand::ToggleRam))) => {
+            let metric = if c == MenuCommand::ToggleCpu {
+                Metric::Cpu
+            } else {
+                Metric::Ram
+            };
+            with_state(|s| match s.toggle(metric) {
+                Some(true) => {
+                    let slot = &s.slots[metric as usize];
+                    if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
+                        log::log("ERROR", &e.to_string());
+                    }
+                }
+                Some(false) => tray::delete(hwnd, metric.id()),
+                None => {}
+            });
             return LRESULT(0);
         }
         Some(Event::Command(MenuCommand::Exit)) => {
