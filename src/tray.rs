@@ -9,8 +9,9 @@ use windows::Win32::UI::Shell::{
     NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_CHECKED, MF_STRING, PostMessageW,
-    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_CHECKED, MF_SEPARATOR, MF_STRING,
+    PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
+    WM_NULL,
 };
 use windows::core::PCWSTR;
 
@@ -21,11 +22,16 @@ pub const WM_TRAY: u32 = WM_APP + 1;
 pub struct OwnedMenu(HMENU);
 
 impl OwnedMenu {
-    /// Popup menu with one text item per `(command id, text, checked)`.
+    /// Popup menu with one text item per `(command id, text, checked)`; id 0 is a separator.
     pub fn new(items: &[(u16, &str, bool)]) -> Result<OwnedMenu, Error> {
         // SAFETY: creates a fresh menu; owned by the wrapper from here on.
         let menu = OwnedMenu(unsafe { CreatePopupMenu()? });
         for (id, text, checked) in items {
+            if *id == 0 {
+                // SAFETY: valid menu; a separator ignores id and text.
+                unsafe { AppendMenuW(menu.0, MF_SEPARATOR, 0, PCWSTR::null())? };
+                continue;
+            }
             let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
             // SAFETY: valid menu; `wide` is NUL-terminated and the menu copies it.
             let flags = if *checked {
@@ -149,6 +155,19 @@ mod tests {
         let long = copy_tip(&"x".repeat(500));
         assert_eq!(long[126], b'x' as u16);
         assert_eq!(long[127], 0);
+    }
+
+    #[test]
+    fn fr_5_menu_separator() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMenuItemCount, GetMenuState, MF_BYPOSITION,
+        };
+        let menu = OwnedMenu::new(&[(1, "x", false), (0, "", false)]).expect("menu");
+        // SAFETY: valid menu handle; both calls only read.
+        unsafe {
+            assert_eq!(GetMenuItemCount(Some(menu.0)), 2);
+            assert_ne!(GetMenuState(menu.0, 1, MF_BYPOSITION) & MF_SEPARATOR.0, 0);
+        }
     }
 
     #[test]

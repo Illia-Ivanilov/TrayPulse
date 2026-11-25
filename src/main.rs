@@ -117,20 +117,8 @@ unsafe extern "system" fn wnd_proc(
             }) else {
                 return LRESULT(0);
             };
-            let shown = |m: Metric| vis[m as usize];
-            let items = [
-                (
-                    MenuCommand::ToggleCpu.id(),
-                    text::MENU_CPU,
-                    shown(Metric::Cpu),
-                ),
-                (
-                    MenuCommand::ToggleRam.id(),
-                    text::MENU_RAM,
-                    shown(Metric::Ram),
-                ),
-                (MenuCommand::Exit.id(), text::MENU_EXIT, false),
-            ];
+            let items = app::menu_items(vis);
+            let items: Vec<_> = items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
             match tray::OwnedMenu::new(&items) {
                 Ok(menu) => tray::show_menu(hwnd, &menu, x, y),
                 Err(e) => log::log("ERROR", &e.to_string()),
@@ -154,6 +142,15 @@ unsafe extern "system" fn wnd_proc(
                 }
                 Some(false) => tray::delete(hwnd, s.slots[metric as usize].id),
                 None => {}
+            });
+            return LRESULT(0);
+        }
+        Some(Event::Command(
+            c @ (MenuCommand::Stopwatch | MenuCommand::Reset | MenuCommand::Countdown(_)),
+        )) => {
+            with_state(|s| {
+                s.timer_command(c, Instant::now());
+                s.refresh_timer(hwnd);
             });
             return LRESULT(0);
         }

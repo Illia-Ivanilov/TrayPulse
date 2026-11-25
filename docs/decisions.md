@@ -26,3 +26,4 @@ One line each: date – decision – reason.
 2026-11-25 – The old `%LOCALAPPDATA%\taskmon` folder and the `Local\taskmon-single-instance` mutex are abandoned by the rename – nothing migrates; delete the old log folder by hand.
 2026-11-25 – The timer icon is always visible with no menu checkbox, so CPU and RAM can both be hidden (the «last visible icon» rule from stage 4 is unchanged); the menu stays reachable through the timer icon (stage 5, Q2).
 2026-11-25 – Timer defaults (stage 5, Q1): (a) starts as a stopped stopwatch showing «0»; (b) stopwatch icon shows seconds in the first minute, then whole minutes, capped at 999; (c) tooltip «Секундомер: 1:05» / «Таймер: 24:59» with « (пауза)» suffix when paused; (d) a click on a finished countdown restarts it from the full duration.
+2026-11-25 – Timer menu lengths are `const TIMER_MINUTES = [5, 10, 15, 25, 45, 60]` in `app.rs` until config at stage 8 (FR-5 Q3 option a) – FR-8 scope, same as `POLL_INTERVAL_MS`.

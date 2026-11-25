@@ -96,7 +96,7 @@ After MR 1 the tray shows a third icon «0» (stopwatch, stopped) with the toolt
 - **Depends on**: S5-T3 (MR 2 starts here).
 - **Check by hand**: one left click starts, the next pauses (tooltip shows « (пауза)»); keyboard (Win+B, arrows, Enter on the timer icon) does the same; left click on CPU/RAM does nothing.
 
-### S5-T5 – Menu: stopwatch, timer for N minutes, reset
+### S5-T5 – Menu: stopwatch, timer for N minutes, reset – DONE
 - **Files**: `src/app.rs`, `src/main.rs`, `src/tray.rs`, `src/text.rs`, `docs/decisions.md`.
 - **What**:
   - `pub const TIMER_MINUTES: [u32; 6] = [5, 10, 15, 25, 45, 60];` in `app.rs` (config at stage 8, Q3; record in `docs/decisions.md` like `POLL_INTERVAL_MS`).

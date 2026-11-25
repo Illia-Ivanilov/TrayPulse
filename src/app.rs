@@ -6,10 +6,10 @@ use crate::sources::timer::{self, Mode, Timer};
 use crate::sources::{cpu, mem};
 use crate::tray::{self, WM_TRAY};
 use crate::{log, text, theme};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
-use windows::Win32::UI::Shell::NIN_SELECT;
+use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::Win32::UI::WindowsAndMessaging::{
     SM_CXSMICON, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_SETTINGCHANGE, WM_TIMER,
 };
@@ -33,13 +33,20 @@ pub enum Event {
     TimerToggle,
 }
 
-/// `NIN_SELECT | NINF_KEY` (shellapi.h: NINF_KEY = 1); the `windows` crate has no constant for it.
-const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
+/// `NIN_SELECT | NINF_KEY`. UNVERIFIED: `NINF_KEY` = 1 is in the `windows` crate, but neither the
+/// crate nor learn.microsoft.com (via Context7) gives `NIN_KEYSELECT`; the formula is from shellapi.h.
+const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 /// Id of the poll timer on the hidden window.
 pub const POLL_TIMER_ID: usize = 1;
 /// Sampling interval (FR-3 AC2, FR-4 AC1); becomes config at stage 8.
 pub const POLL_INTERVAL_MS: u32 = 1000;
+
+/// Countdown lengths offered in the menu; becomes config at stage 8 (docs/decisions.md).
+pub const TIMER_MINUTES: [u32; 6] = [5, 10, 15, 25, 45, 60];
+
+/// First id of the countdown items: `COUNTDOWN_BASE + index into TIMER_MINUTES`.
+const COUNTDOWN_BASE: u16 = 100;
 
 /// Items of the context menu; ids are the `WM_COMMAND` identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,26 +54,70 @@ pub enum MenuCommand {
     Exit,
     ToggleCpu,
     ToggleRam,
+    Stopwatch,
+    Reset,
+    /// Index into `TIMER_MINUTES`.
+    Countdown(u8),
 }
 
 impl MenuCommand {
+    const FIXED: [MenuCommand; 5] = [
+        MenuCommand::Exit,
+        MenuCommand::ToggleCpu,
+        MenuCommand::ToggleRam,
+        MenuCommand::Stopwatch,
+        MenuCommand::Reset,
+    ];
+
     pub const fn id(self) -> u16 {
         match self {
             MenuCommand::Exit => 1,
             MenuCommand::ToggleCpu => 2,
             MenuCommand::ToggleRam => 3,
+            MenuCommand::Stopwatch => 4,
+            MenuCommand::Reset => 5,
+            MenuCommand::Countdown(i) => COUNTDOWN_BASE + i as u16,
         }
     }
 
     pub fn from_id(id: u16) -> Option<MenuCommand> {
-        [
-            MenuCommand::Exit,
-            MenuCommand::ToggleCpu,
-            MenuCommand::ToggleRam,
-        ]
-        .into_iter()
-        .find(|c| c.id() == id)
+        if let Some(index) = id.checked_sub(COUNTDOWN_BASE) {
+            return (usize::from(index) < TIMER_MINUTES.len())
+                .then_some(MenuCommand::Countdown(index as u8));
+        }
+        Self::FIXED.into_iter().find(|c| c.id() == id)
     }
+}
+
+/// Menu entries `(command id, text, checked)`; id 0 is a separator.
+pub fn menu_items(visible: [bool; 3]) -> Vec<(u16, String, bool)> {
+    let mut items = vec![(
+        MenuCommand::Stopwatch.id(),
+        text::MENU_STOPWATCH.into(),
+        false,
+    )];
+    for (i, m) in TIMER_MINUTES.iter().enumerate() {
+        items.push((
+            MenuCommand::Countdown(i as u8).id(),
+            text::timer_item(*m),
+            false,
+        ));
+    }
+    items.push((MenuCommand::Reset.id(), text::MENU_RESET.into(), false));
+    items.push((0, String::new(), false));
+    items.push((
+        MenuCommand::ToggleCpu.id(),
+        text::MENU_CPU.into(),
+        visible[Metric::Cpu as usize],
+    ));
+    items.push((
+        MenuCommand::ToggleRam.id(),
+        text::MENU_RAM.into(),
+        visible[Metric::Ram as usize],
+    ));
+    items.push((0, String::new(), false));
+    items.push((MenuCommand::Exit.id(), text::MENU_EXIT.into(), false));
+    items
 }
 
 /// Maps a window message to an app event; `None` means "not ours".
@@ -246,6 +297,21 @@ impl State {
 
         // `finished` is used by the end notification (S5-T6).
         self.refresh_timer(hwnd);
+    }
+
+    /// Applies a timer menu command: a mode item replaces the timer and starts it at once (Q1 e).
+    pub fn timer_command(&mut self, c: MenuCommand, now: Instant) {
+        let mode = match c {
+            MenuCommand::Stopwatch => Mode::Stopwatch,
+            MenuCommand::Countdown(i) => match TIMER_MINUTES.get(usize::from(i)) {
+                Some(m) => Mode::Countdown(Duration::from_secs(u64::from(*m) * 60)),
+                None => return,
+            },
+            MenuCommand::Reset => return self.timer.reset(now),
+            _ => return,
+        };
+        self.timer = Timer::new(mode);
+        self.timer.toggle(now);
     }
 
     /// `timer_to` now, applied to the real tray icon.
@@ -596,23 +662,79 @@ mod tests {
     }
 
     #[test]
-    fn fr_4_menu_commands_round_trip() {
-        let all = [
+    fn fr_5_ac4_menu_commands_round_trip() {
+        let mut all = vec![
             MenuCommand::Exit,
             MenuCommand::ToggleCpu,
             MenuCommand::ToggleRam,
+            MenuCommand::Stopwatch,
+            MenuCommand::Reset,
         ];
-        for c in all {
-            assert_eq!(MenuCommand::from_id(c.id()), Some(c));
+        all.extend((0..TIMER_MINUTES.len() as u8).map(MenuCommand::Countdown));
+        for c in &all {
+            assert_eq!(MenuCommand::from_id(c.id()), Some(*c));
             assert_eq!(
                 classify(WM_COMMAND, WPARAM(c.id() as usize), LPARAM(0), 0xC123),
-                Some(Event::Command(c))
+                Some(Event::Command(*c))
             );
         }
+        assert!(all.iter().all(|a| a.id() != 0));
         assert!(
             all.iter()
                 .all(|a| all.iter().filter(|b| a.id() == b.id()).count() == 1)
         );
+        assert_eq!(
+            MenuCommand::from_id(COUNTDOWN_BASE + TIMER_MINUTES.len() as u16),
+            None
+        );
+        assert_eq!(MenuCommand::from_id(0), None);
+    }
+
+    #[test]
+    fn fr_5_ac4_menu_items_order() {
+        let items = menu_items([true, false, true]);
+        let shape: Vec<(u16, &str, bool)> =
+            items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
+        let mut expected = vec![(4, "Секундомер", false)];
+        let texts: Vec<String> = TIMER_MINUTES
+            .iter()
+            .map(|m| format!("Таймер {m} мин"))
+            .collect();
+        for (i, t) in texts.iter().enumerate() {
+            expected.push((100 + i as u16, t.as_str(), false));
+        }
+        expected.extend([
+            (5, "Сброс", false),
+            (0, "", false),
+            (2, "CPU", true),
+            (3, "RAM", false),
+            (0, "", false),
+            (1, "Выход", false),
+        ]);
+        assert_eq!(shape, expected);
+    }
+
+    #[test]
+    fn fr_5_ac4_choose_countdown_starts() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        let t0 = Instant::now();
+        let text = |s: &State| s.slots[Metric::Timer as usize].text.clone();
+        state.timer_command(MenuCommand::Countdown(3), t0);
+        assert_eq!(
+            state.timer.mode(),
+            Mode::Countdown(Duration::from_secs(25 * 60))
+        );
+        assert!(state.timer.is_running());
+        state.timer_to(t0, |_, _, _| Ok(()));
+        assert_eq!(text(&state), "25");
+        state.timer_command(MenuCommand::Reset, t0 + Duration::from_secs(90));
+        assert!(!state.timer.is_running());
+        state.timer_to(t0 + Duration::from_secs(90), |_, _, _| Ok(()));
+        assert_eq!(text(&state), "25");
+        state.timer_command(MenuCommand::Stopwatch, t0);
+        assert_eq!(state.timer.mode(), Mode::Stopwatch);
+        assert!(state.timer.is_running());
     }
 
     #[test]

@@ -7,6 +7,15 @@ pub const MENU_EXIT: &str = "Выход";
 pub const MENU_CPU: &str = "CPU";
 pub const MENU_RAM: &str = "RAM";
 
+/// Timer items of the context menu.
+pub const MENU_STOPWATCH: &str = "Секундомер";
+pub const MENU_RESET: &str = "Сброс";
+
+/// Menu item that starts a countdown of `minutes`.
+pub fn timer_item(minutes: u32) -> String {
+    format!("Таймер {minutes} мин")
+}
+
 /// Tooltip of the CPU icon; `None` means no value yet.
 pub fn cpu_tip(v: Option<u32>) -> String {
     match v {
