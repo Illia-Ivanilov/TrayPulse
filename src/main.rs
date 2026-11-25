@@ -18,8 +18,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    MSG, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, WINDOW_EX_STYLE, WM_DESTROY,
-    WNDCLASSW, WS_OVERLAPPED,
+    MSG, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetTimer, WINDOW_EX_STYLE,
+    WM_DESTROY, WNDCLASSW, WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
 
@@ -87,6 +87,10 @@ unsafe extern "system" fn wnd_proc(
                     log::log("ERROR", &e.to_string());
                 }
             });
+            return LRESULT(0);
+        }
+        Some(Event::Tick) => {
+            with_state(|s| s.tick(hwnd));
             return LRESULT(0);
         }
         Some(Event::ShowMenu { x, y }) => {
@@ -165,6 +169,11 @@ fn run() -> Result<(), Error> {
         }
     }
     STATE.set(Some(state));
+    // SAFETY: our own window on this thread, no callback (WM_TIMER); dies with the window.
+    if unsafe { SetTimer(Some(hwnd), app::POLL_TIMER_ID, app::POLL_INTERVAL_MS, None) } == 0 {
+        // Not fatal: icons stay «–».
+        log::log("ERROR", &windows::core::Error::from_thread().to_string());
+    }
     let mut msg = MSG::default();
     // SAFETY: standard message loop; `msg` is a valid out pointer. Returns 0 on WM_QUIT, -1 on error.
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {

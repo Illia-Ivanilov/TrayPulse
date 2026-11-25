@@ -2,12 +2,13 @@
 
 use crate::error::Error;
 use crate::render::{self, OwnedIcon};
+use crate::sources::{cpu, mem};
 use crate::tray::{self, WM_TRAY};
 use crate::{log, text, theme};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SM_CXSMICON, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_SETTINGCHANGE,
+    SM_CXSMICON, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_SETTINGCHANGE, WM_TIMER,
 };
 
 /// What a window message means for the app.
@@ -23,7 +24,14 @@ pub enum Event {
     Command(MenuCommand),
     /// Display or system setting changed; icon size or theme colour may differ.
     StyleChanged,
+    /// The poll timer fired: sample CPU and RAM.
+    Tick,
 }
+
+/// Id of the poll timer on the hidden window.
+pub const POLL_TIMER_ID: usize = 1;
+/// Sampling interval (FR-3 AC2, FR-4 AC1); becomes config at stage 8.
+pub const POLL_INTERVAL_MS: u32 = 1000;
 
 /// Items of the context menu; ids are the `WM_COMMAND` identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +65,7 @@ pub fn classify(msg: u32, wparam: WPARAM, lparam: LPARAM, taskbar_created: u32) 
         }),
         // Any setting change (incl. ImmersiveColorSet) re-reads the style; see docs/decisions.md.
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => Some(Event::StyleChanged),
+        WM_TIMER if wparam.0 == POLL_TIMER_ID => Some(Event::Tick),
         WM_COMMAND => MenuCommand::from_id((wparam.0 & 0xFFFF) as u16).map(Event::Command),
         _ => None,
     }
@@ -95,6 +104,23 @@ pub fn replace_icon(
     *slot = new; // drops the old icon
 }
 
+/// Ok value, or `None` after logging the error if the previous read did not fail already.
+fn note<T>(failed: &mut bool, r: Result<T, Error>) -> Option<T> {
+    match r {
+        Ok(v) => {
+            *failed = false;
+            Some(v)
+        }
+        Err(e) => {
+            if !*failed {
+                log::log("ERROR", &e.to_string());
+            }
+            *failed = true;
+            None
+        }
+    }
+}
+
 /// Which tray icon a value belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Metric {
@@ -125,6 +151,10 @@ pub struct State {
     pub taskbar_created: u32,
     pub slots: [Slot; 2],
     pub style: Style,
+    cpu: cpu::Cpu,
+    /// Last read of each source failed; logged only on the ok-to-error transition.
+    cpu_failed: bool,
+    mem_failed: bool,
 }
 
 impl State {
@@ -147,7 +177,30 @@ impl State {
                 slot(Metric::Ram, text::ram_tip(None, 0, 0))?,
             ],
             style,
+            cpu: cpu::Cpu::default(),
+            cpu_failed: false,
+            mem_failed: false,
         })
+    }
+
+    /// Samples CPU and RAM and updates both icons. A failed read shows «–» and is logged once.
+    pub fn tick(&mut self, hwnd: HWND) {
+        let value = note(&mut self.cpu_failed, cpu::read()).and_then(|t| self.cpu.sample(t));
+        self.report(hwnd, Metric::Cpu, value, text::cpu_tip(value));
+
+        let mem = note(&mut self.mem_failed, mem::read());
+        let tip = text::ram_tip(
+            mem.map(|m| m.load),
+            mem.map_or(0, |m| mem::tenths_of_gb(m.used())),
+            mem.map_or(0, |m| mem::tenths_of_gb(m.total)),
+        );
+        self.report(hwnd, Metric::Ram, mem.map(|m| m.load), tip);
+    }
+
+    fn report(&mut self, hwnd: HWND, metric: Metric, value: Option<u32>, tip: String) {
+        if let Err(e) = self.update(hwnd, metric, render::format_value(value), tip) {
+            log::log("ERROR", &e.to_string());
+        }
     }
 
     /// Icons for every slot's own text in `style`; all or nothing.
@@ -189,7 +242,6 @@ impl State {
 
     /// Shows `text` and `tip` on the metric's icon. No redraw if the text is unchanged, no
     /// `apply` if nothing changed; a hidden slot only stores the values.
-    #[cfg_attr(not(test), allow(dead_code))] // wired by the tick in S4-T4
     pub fn update_to(
         &mut self,
         metric: Metric,
@@ -221,7 +273,6 @@ impl State {
         Ok(())
     }
 
-    #[allow(dead_code)] // wired by the tick in S4-T4
     pub fn update(
         &mut self,
         hwnd: HWND,
@@ -416,6 +467,35 @@ mod tests {
             .expect("update");
         assert_eq!(applies, 1);
         assert_eq!(state.slots[Metric::Cpu as usize].icon.handle(), before);
+    }
+
+    #[test]
+    fn fr_3_ac2_timer_message_maps_to_tick() {
+        assert_eq!(
+            classify(WM_TIMER, WPARAM(POLL_TIMER_ID), LPARAM(0), 0xC123),
+            Some(Event::Tick)
+        );
+        assert_eq!(
+            classify(WM_TIMER, WPARAM(POLL_TIMER_ID + 1), LPARAM(0), 0xC123),
+            None
+        );
+    }
+
+    #[test]
+    fn fr_3_ac2_poll_interval_is_one_second() {
+        assert_eq!(POLL_INTERVAL_MS, 1000);
+    }
+
+    #[test]
+    fn fr_3_ac2_note_logs_only_on_transition() {
+        let mut failed = false;
+        assert_eq!(note(&mut failed, Ok::<_, Error>(1)), Some(1));
+        assert!(!failed);
+        let err = || Err::<u8, _>(Error::Windows(windows::core::Error::empty()));
+        assert_eq!(note(&mut failed, err()), None);
+        assert!(failed);
+        assert_eq!(note(&mut failed, Ok::<_, Error>(2)), Some(2));
+        assert!(!failed);
     }
 
     #[test]
