@@ -6,6 +6,7 @@ One line each: date – decision – reason.
 2026-11-24 – GPU vendor for MVP is NVIDIA (`nvml-wrapper`); AMD is after MVP – the author's GPU is NVIDIA.
 2026-11-24 – `docs/SPEC.md` is in English, UI strings quoted in Russian – project rule: docs in English; the original Russian plan stays in git history.
 2026-11-24 – Stages are numbered 1–9 as in the plan; stage 1 is manual, `/run-stage` starts at 2 – keeps task IDs `S2-T1` aligned with the plan.
+2026-11-24 – Crate, exe, `%APPDATA%`/`%LOCALAPPDATA%` folders, mutex and registry value are named `traypulse` (was `taskmon`) – matches the repository; renamed before any code depended on it.
 2026-11-24 – Russian UI texts are `const` strings in `src/text.rs` (Q1 option a) – no rc compiler step, compile-time checked.
 2026-11-24 – A failed `tray::add` at start is logged, not fatal – `TaskbarCreated` re-adds the icons; a start without an icon is better than no process.
 2026-11-24 – `NO_VALUE` («–») stays in `src/render.rs`, not `text.rs` – `render.rs` is compiled alone into `examples/dump_icons.rs` via `#[path]` and cannot import `crate::text`; a re-export in `text.rs` would be an unused import until stage 4.
@@ -22,3 +23,4 @@ One line each: date – decision – reason.
 2026-11-25 – Poll interval is `const POLL_INTERVAL_MS = 1000` in `app.rs` until config at stage 8 (Q4 option a) – FR-8 scope, same as the stage 3 drawing constants.
 2026-11-25 – «100» stays condensed on the icon, `format_value` is not clamped to «99» – the user judged live values in the tray at 100% scale and accepted it; closes the stage 3 deferral.
 2026-11-25 – Single digits are drawn larger than two-digit values (`HEIGHT_EIGHTHS_1` vs `HEIGHT_EIGHTHS_N`) – by design, two glyphs need the width; the user saw the difference in the live tray and accepted it.
+2026-11-25 – The old `%LOCALAPPDATA%\taskmon` folder and the `Local\taskmon-single-instance` mutex are abandoned by the rename – nothing migrates; delete the old log folder by hand.

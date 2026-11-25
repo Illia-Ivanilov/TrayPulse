@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-const SINGLE_INSTANCE_NAME: &str = r"Local\taskmon-single-instance";
+const SINGLE_INSTANCE_NAME: &str = r"Local\traypulse-single-instance";
 
 thread_local! {
     /// Set once before the message loop; the window procedure runs on this thread only.
@@ -179,7 +179,7 @@ fn create_window() -> Result<HWND, Error> {
         let class = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
             hInstance: instance,
-            lpszClassName: w!("taskmon-window"),
+            lpszClassName: w!("traypulse-window"),
             ..Default::default()
         };
         if RegisterClassW(&class) == 0 {
@@ -245,7 +245,7 @@ mod tests {
     use super::*;
 
     fn name(test: &str) -> String {
-        format!(r"Local\taskmon-test-{}-{test}", std::process::id())
+        format!(r"Local\traypulse-test-{}-{test}", std::process::id())
     }
 
     #[test]
