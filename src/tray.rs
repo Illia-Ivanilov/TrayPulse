@@ -9,8 +9,8 @@ use windows::Win32::UI::Shell::{
     NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_STRING, PostMessageW, SetForegroundWindow,
-    TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_CHECKED, MF_STRING, PostMessageW,
+    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
 };
 use windows::core::PCWSTR;
 
@@ -21,14 +21,19 @@ pub const WM_TRAY: u32 = WM_APP + 1;
 pub struct OwnedMenu(HMENU);
 
 impl OwnedMenu {
-    /// Popup menu with one text item per `(command id, text)`.
-    pub fn new(items: &[(u16, &str)]) -> Result<OwnedMenu, Error> {
+    /// Popup menu with one text item per `(command id, text, checked)`.
+    pub fn new(items: &[(u16, &str, bool)]) -> Result<OwnedMenu, Error> {
         // SAFETY: creates a fresh menu; owned by the wrapper from here on.
         let menu = OwnedMenu(unsafe { CreatePopupMenu()? });
-        for (id, text) in items {
+        for (id, text, checked) in items {
             let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
             // SAFETY: valid menu; `wide` is NUL-terminated and the menu copies it.
-            unsafe { AppendMenuW(menu.0, MF_STRING, *id as usize, PCWSTR(wide.as_ptr()))? };
+            let flags = if *checked {
+                MF_STRING | MF_CHECKED
+            } else {
+                MF_STRING
+            };
+            unsafe { AppendMenuW(menu.0, flags, *id as usize, PCWSTR(wide.as_ptr()))? };
         }
         Ok(menu)
     }
@@ -128,7 +133,7 @@ mod tests {
     #[test]
     fn fr_1_3_owned_menu_destroyed_on_drop() {
         use windows::Win32::UI::WindowsAndMessaging::IsMenu;
-        let menu = OwnedMenu::new(&[(1, "x")]).expect("menu");
+        let menu = OwnedMenu::new(&[(1, "x", false)]).expect("menu");
         let raw = menu.0;
         // SAFETY: IsMenu validates any handle value.
         assert!(unsafe { IsMenu(raw) }.as_bool());
@@ -144,5 +149,15 @@ mod tests {
         let long = copy_tip(&"x".repeat(500));
         assert_eq!(long[126], b'x' as u16);
         assert_eq!(long[127], 0);
+    }
+
+    #[test]
+    fn fr_4_menu_item_checked() {
+        use windows::Win32::UI::WindowsAndMessaging::{GetMenuState, MF_BYCOMMAND};
+        let menu = OwnedMenu::new(&[(1, "x", true), (2, "y", false)]).expect("menu");
+        // SAFETY: valid menu handle; GetMenuState only reads.
+        let state = |id| unsafe { GetMenuState(menu.0, id, MF_BYCOMMAND) };
+        assert_ne!(state(1) & MF_CHECKED.0, 0);
+        assert_eq!(state(2) & MF_CHECKED.0, 0);
     }
 }

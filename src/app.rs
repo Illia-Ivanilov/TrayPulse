@@ -2,12 +2,13 @@
 
 use crate::error::Error;
 use crate::render::{self, OwnedIcon};
+use crate::sources::{cpu, mem};
 use crate::tray::{self, WM_TRAY};
 use crate::{log, text, theme};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SM_CXSMICON, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_SETTINGCHANGE,
+    SM_CXSMICON, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_SETTINGCHANGE, WM_TIMER,
 };
 
 /// What a window message means for the app.
@@ -23,23 +24,40 @@ pub enum Event {
     Command(MenuCommand),
     /// Display or system setting changed; icon size or theme colour may differ.
     StyleChanged,
+    /// The poll timer fired: sample CPU and RAM.
+    Tick,
 }
+
+/// Id of the poll timer on the hidden window.
+pub const POLL_TIMER_ID: usize = 1;
+/// Sampling interval (FR-3 AC2, FR-4 AC1); becomes config at stage 8.
+pub const POLL_INTERVAL_MS: u32 = 1000;
 
 /// Items of the context menu; ids are the `WM_COMMAND` identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
     Exit,
+    ToggleCpu,
+    ToggleRam,
 }
 
 impl MenuCommand {
     pub const fn id(self) -> u16 {
         match self {
             MenuCommand::Exit => 1,
+            MenuCommand::ToggleCpu => 2,
+            MenuCommand::ToggleRam => 3,
         }
     }
 
     pub fn from_id(id: u16) -> Option<MenuCommand> {
-        [MenuCommand::Exit].into_iter().find(|c| c.id() == id)
+        [
+            MenuCommand::Exit,
+            MenuCommand::ToggleCpu,
+            MenuCommand::ToggleRam,
+        ]
+        .into_iter()
+        .find(|c| c.id() == id)
     }
 }
 
@@ -57,6 +75,7 @@ pub fn classify(msg: u32, wparam: WPARAM, lparam: LPARAM, taskbar_created: u32) 
         }),
         // Any setting change (incl. ImmersiveColorSet) re-reads the style; see docs/decisions.md.
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => Some(Event::StyleChanged),
+        WM_TIMER if wparam.0 == POLL_TIMER_ID => Some(Event::Tick),
         WM_COMMAND => MenuCommand::from_id((wparam.0 & 0xFFFF) as u16).map(Event::Command),
         _ => None,
     }
@@ -95,6 +114,27 @@ pub fn replace_icon(
     *slot = new; // drops the old icon
 }
 
+fn log_read_error(e: &Error) {
+    log::log("ERROR", &e.to_string());
+}
+
+/// Ok value, or `None` after logging the error if the previous read did not fail already.
+fn note<T>(failed: &mut bool, r: Result<T, Error>, mut log_error: impl FnMut(&Error)) -> Option<T> {
+    match r {
+        Ok(v) => {
+            *failed = false;
+            Some(v)
+        }
+        Err(e) => {
+            if !*failed {
+                log_error(&e);
+            }
+            *failed = true;
+            None
+        }
+    }
+}
+
 /// Which tray icon a value belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Metric {
@@ -122,13 +162,16 @@ pub struct Slot {
 
 /// State reachable from the window procedure; `slots` is indexed by `Metric as usize`.
 pub struct State {
-    pub taskbar_created: u32,
     pub slots: [Slot; 2],
     pub style: Style,
+    cpu: cpu::Cpu,
+    /// Last read of each source failed; logged only on the ok-to-error transition.
+    cpu_failed: bool,
+    mem_failed: bool,
 }
 
 impl State {
-    pub fn new(taskbar_created: u32) -> Result<State, Error> {
+    pub fn new() -> Result<State, Error> {
         let style = current_style();
         let shown = render::format_value(None);
         let slot = |m: Metric, tip: String| -> Result<Slot, Error> {
@@ -141,13 +184,48 @@ impl State {
             })
         };
         Ok(State {
-            taskbar_created,
             slots: [
                 slot(Metric::Cpu, text::cpu_tip(None))?,
                 slot(Metric::Ram, text::ram_tip(None, 0, 0))?,
             ],
             style,
+            cpu: cpu::Cpu::default(),
+            cpu_failed: false,
+            mem_failed: false,
         })
+    }
+
+    /// Flips the metric's visibility and returns the new value. `None` if refused: the last
+    /// visible icon stays (Q1), otherwise there would be no menu left to exit from.
+    pub fn toggle(&mut self, metric: Metric) -> Option<bool> {
+        let shown = self.slots.iter().filter(|s| s.visible).count();
+        let slot = &mut self.slots[metric as usize];
+        if slot.visible && shown == 1 {
+            return None;
+        }
+        slot.visible = !slot.visible;
+        Some(slot.visible)
+    }
+
+    /// Samples CPU and RAM and updates both icons. A failed read shows «–» and is logged once.
+    pub fn tick(&mut self, hwnd: HWND) {
+        let value = note(&mut self.cpu_failed, cpu::read(), log_read_error)
+            .and_then(|t| self.cpu.sample(t));
+        self.report(hwnd, Metric::Cpu, value, text::cpu_tip(value));
+
+        let mem = note(&mut self.mem_failed, mem::read(), log_read_error);
+        let tip = text::ram_tip(
+            mem.map(|m| m.load),
+            mem.map_or(0, |m| mem::tenths_of_gb(m.used())),
+            mem.map_or(0, |m| mem::tenths_of_gb(m.total)),
+        );
+        self.report(hwnd, Metric::Ram, mem.map(|m| m.load), tip);
+    }
+
+    fn report(&mut self, hwnd: HWND, metric: Metric, value: Option<u32>, tip: String) {
+        if let Err(e) = self.update(hwnd, metric, render::format_value(value), tip) {
+            log::log("ERROR", &e.to_string());
+        }
     }
 
     /// Icons for every slot's own text in `style`; all or nothing.
@@ -189,7 +267,6 @@ impl State {
 
     /// Shows `text` and `tip` on the metric's icon. No redraw if the text is unchanged, no
     /// `apply` if nothing changed; a hidden slot only stores the values.
-    #[cfg_attr(not(test), allow(dead_code))] // wired by the tick in S4-T4
     pub fn update_to(
         &mut self,
         metric: Metric,
@@ -221,7 +298,6 @@ impl State {
         Ok(())
     }
 
-    #[allow(dead_code)] // wired by the tick in S4-T4
     pub fn update(
         &mut self,
         hwnd: HWND,
@@ -343,7 +419,7 @@ mod tests {
     #[test]
     fn fr_2_ac5_restyle_only_when_style_differs() {
         let _g = render::gdi_lock();
-        let mut state = State::new(0).expect("state");
+        let mut state = State::new().expect("state");
         let before: Vec<_> = state.slots.iter().map(|s| s.icon.handle()).collect();
         let same = state.style;
         let mut calls = 0;
@@ -378,7 +454,7 @@ mod tests {
     fn fr_4_ac3_redraw_count_equals_value_changes() {
         let _g = render::gdi_lock();
         for metric in Metric::ALL {
-            let mut state = State::new(0).expect("state");
+            let mut state = State::new().expect("state");
             let (mut redraws, mut applies) = (0, 0);
             for v in [None, Some(5), Some(5), Some(7), Some(7), None, Some(7)] {
                 let tip = match metric {
@@ -403,7 +479,7 @@ mod tests {
     #[test]
     fn fr_3_ac2_tip_only_change_does_not_redraw() {
         let _g = render::gdi_lock();
-        let mut state = State::new(0).expect("state");
+        let mut state = State::new().expect("state");
         let before = state.slots[Metric::Cpu as usize].icon.handle();
         let mut applies = 0;
         let same_text = state.slots[Metric::Cpu as usize].text.clone();
@@ -416,6 +492,88 @@ mod tests {
             .expect("update");
         assert_eq!(applies, 1);
         assert_eq!(state.slots[Metric::Cpu as usize].icon.handle(), before);
+    }
+
+    #[test]
+    fn fr_3_ac2_timer_message_maps_to_tick() {
+        assert_eq!(
+            classify(WM_TIMER, WPARAM(POLL_TIMER_ID), LPARAM(0), 0xC123),
+            Some(Event::Tick)
+        );
+        assert_eq!(
+            classify(WM_TIMER, WPARAM(POLL_TIMER_ID + 1), LPARAM(0), 0xC123),
+            None
+        );
+    }
+
+    #[test]
+    fn fr_3_ac2_poll_interval_is_one_second() {
+        assert_eq!(POLL_INTERVAL_MS, 1000);
+    }
+
+    #[test]
+    fn fr_3_ac2_note_logs_only_on_transition() {
+        let mut failed = false;
+        let mut logged = 0;
+        let mut run = |failed: &mut bool, ok: bool| {
+            let r = if ok {
+                Ok(1)
+            } else {
+                Err(Error::Windows(windows::core::Error::empty()))
+            };
+            note(failed, r, |_| logged += 1)
+        };
+        assert_eq!(run(&mut failed, true), Some(1));
+        assert_eq!(run(&mut failed, false), None);
+        assert_eq!(run(&mut failed, false), None);
+        assert!(failed);
+        assert_eq!(run(&mut failed, true), Some(1));
+        assert!(!failed);
+        assert_eq!(run(&mut failed, false), None);
+        assert_eq!(logged, 2);
+    }
+
+    #[test]
+    fn fr_4_menu_commands_round_trip() {
+        let all = [
+            MenuCommand::Exit,
+            MenuCommand::ToggleCpu,
+            MenuCommand::ToggleRam,
+        ];
+        for c in all {
+            assert_eq!(MenuCommand::from_id(c.id()), Some(c));
+            assert_eq!(
+                classify(WM_COMMAND, WPARAM(c.id() as usize), LPARAM(0), 0xC123),
+                Some(Event::Command(c))
+            );
+        }
+        assert!(
+            all.iter()
+                .all(|a| all.iter().filter(|b| a.id() == b.id()).count() == 1)
+        );
+    }
+
+    #[test]
+    fn fr_4_toggle_visibility() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        assert_eq!(state.toggle(Metric::Cpu), Some(false));
+        assert_eq!(state.toggle(Metric::Ram), None);
+        assert!(state.slots[Metric::Ram as usize].visible);
+        assert_eq!(state.toggle(Metric::Cpu), Some(true));
+    }
+
+    #[test]
+    fn fr_4_hidden_slot_updates_without_apply() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        assert_eq!(state.toggle(Metric::Cpu), Some(false));
+        state
+            .update_to(Metric::Cpu, "42".into(), "tip".into(), |_, _, _| {
+                panic!("apply on a hidden slot")
+            })
+            .expect("update");
+        assert_eq!(state.slots[Metric::Cpu as usize].text, "42");
     }
 
     #[test]

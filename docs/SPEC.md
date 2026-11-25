@@ -251,7 +251,7 @@ Default technical decisions (change only through `docs/questions.md`):
 
 Open questions:
 
-- How to show «100» on an icon: narrow font or as «99». Decided at stage 3 by what is readable at 100% scale (also in `docs/questions.md`).
+- Resolved at stage 4 (2026-11-25): «100» stays condensed on the icon, no clamp to «99»; see `docs/decisions.md`.
 - Timer behaviour after computer sleep: decided at stage 5 and recorded in `docs/decisions.md`.
 
 Risks: GDI object leaks on redraw (leak test, overnight counter); Windows hides new icons in the tray overflow (show a hint on first start on how to pin them); not every BLE device exposes battery (list only devices with the battery service); unsigned exe triggers SmartScreen (documented in README; Store after MVP); `SystemUsesLightTheme` is undocumented (white text if missing).

@@ -1,5 +1,4 @@
 //! Physical memory from `GlobalMemoryStatusEx` (FR-4).
-#![cfg_attr(not(test), allow(dead_code))] // wired by the tick in S4-T4
 
 use crate::error::Error;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};

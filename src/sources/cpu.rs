@@ -1,5 +1,4 @@
 //! CPU load from `GetSystemTimes` deltas (FR-3).
-#![cfg_attr(not(test), allow(dead_code))] // wired by the tick in S4-T4
 
 use crate::error::Error;
 use windows::Win32::Foundation::FILETIME;

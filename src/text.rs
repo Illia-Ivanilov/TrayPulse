@@ -3,6 +3,10 @@
 /// Context menu item that quits the app.
 pub const MENU_EXIT: &str = "Выход";
 
+/// Context menu check items (spec wording).
+pub const MENU_CPU: &str = "CPU";
+pub const MENU_RAM: &str = "RAM";
+
 /// Tooltip of the CPU icon; `None` means no value yet.
 pub fn cpu_tip(v: Option<u32>) -> String {
     match v {
