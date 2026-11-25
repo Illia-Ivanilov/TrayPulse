@@ -4,11 +4,12 @@ mod app;
 mod error;
 mod log;
 mod render;
+mod sources;
 mod text;
 mod theme;
 mod tray;
 
-use app::{Event, MenuCommand, State};
+use app::{Event, MenuCommand, Metric, State};
 use error::Error;
 use std::cell::RefCell;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
@@ -23,9 +24,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 const SINGLE_INSTANCE_NAME: &str = r"Local\taskmon-single-instance";
-
-/// `uID` of every tray icon; later stages add entries.
-const ICON_IDS: [u32; 1] = [1];
 
 thread_local! {
     /// Set once before the message loop; the window procedure runs on this thread only.
@@ -80,12 +78,12 @@ unsafe extern "system" fn wnd_proc(
     });
     match event {
         Some(Event::TaskbarCreated) => {
-            with_state(|s| s.readd(hwnd, &ICON_IDS, text::TRAY_TIP));
+            with_state(|s| s.readd(hwnd));
             return LRESULT(0);
         }
         Some(Event::StyleChanged) => {
             with_state(|s| {
-                if let Err(e) = s.restyle(hwnd, &ICON_IDS) {
+                if let Err(e) = s.restyle(hwnd) {
                     log::log("ERROR", &e.to_string());
                 }
             });
@@ -110,8 +108,8 @@ unsafe extern "system" fn wnd_proc(
         None => {}
     }
     if msg == WM_DESTROY {
-        for id in ICON_IDS {
-            tray::delete(hwnd, id);
+        for m in Metric::ALL {
+            tray::delete(hwnd, m.id());
         }
         // SAFETY: plain Win32 call on the UI thread.
         unsafe { PostQuitMessage(0) };
@@ -160,9 +158,9 @@ fn run() -> Result<(), Error> {
     // SAFETY: static NUL-terminated name.
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     let state = State::new(taskbar_created)?;
-    for id in ICON_IDS {
+    for slot in state.slots.iter().filter(|s| s.visible) {
         // A failed add is not fatal: TaskbarCreated re-adds the icons.
-        if let Err(e) = tray::add(hwnd, id, &state.icon, text::TRAY_TIP) {
+        if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
             log::log("ERROR", &e.to_string());
         }
     }

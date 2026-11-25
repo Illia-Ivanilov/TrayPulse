@@ -3,7 +3,7 @@
 use crate::error::Error;
 use crate::render::{self, OwnedIcon};
 use crate::tray::{self, WM_TRAY};
-use crate::{log, theme};
+use crate::{log, text, theme};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -95,70 +95,165 @@ pub fn replace_icon(
     *slot = new; // drops the old icon
 }
 
-/// State reachable from the window procedure.
+/// Which tray icon a value belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metric {
+    Cpu,
+    Ram,
+}
+
+impl Metric {
+    pub const ALL: [Metric; 2] = [Metric::Cpu, Metric::Ram];
+
+    /// `uID` of the tray icon (FR-1.2: one per metric); never 0.
+    pub const fn id(self) -> u32 {
+        self as u32 + 1
+    }
+}
+
+/// One tray icon: what is drawn and shown now.
+pub struct Slot {
+    pub id: u32,
+    pub icon: OwnedIcon,
+    pub text: String,
+    pub tip: String,
+    pub visible: bool,
+}
+
+/// State reachable from the window procedure; `slots` is indexed by `Metric as usize`.
 pub struct State {
     pub taskbar_created: u32,
-    pub icon: OwnedIcon,
+    pub slots: [Slot; 2],
     pub style: Style,
-    /// Text currently drawn into the icon.
-    pub text: String,
 }
 
 impl State {
     pub fn new(taskbar_created: u32) -> Result<State, Error> {
         let style = current_style();
-        let text = render::format_value(None);
-        let icon = render::icon(&text, style.size, style.color)?;
+        let shown = render::format_value(None);
+        let slot = |m: Metric, tip: String| -> Result<Slot, Error> {
+            Ok(Slot {
+                id: m.id(),
+                icon: render::icon(&shown, style.size, style.color)?,
+                text: shown.clone(),
+                tip,
+                visible: true,
+            })
+        };
         Ok(State {
             taskbar_created,
-            icon,
+            slots: [
+                slot(Metric::Cpu, text::cpu_tip(None))?,
+                slot(Metric::Ram, text::ram_tip(None, 0, 0))?,
+            ],
             style,
-            text,
         })
     }
 
-    /// Re-reads the style and redraws the icon in place (`NIM_MODIFY`) only if it changed.
-    pub fn restyle(&mut self, hwnd: HWND, ids: &[u32]) -> Result<(), Error> {
-        self.restyle_to(current_style(), |icon| {
-            // try_for_each stops at the first failing id; the rest are re-added on TaskbarCreated.
-            ids.iter().try_for_each(|&id| tray::modify(hwnd, id, icon))
+    /// Icons for every slot's own text in `style`; all or nothing.
+    fn render_all(&self, style: Style) -> Result<Vec<OwnedIcon>, Error> {
+        (self.slots.iter())
+            .map(|s| Ok(render::icon(&s.text, style.size, style.color)?))
+            .collect()
+    }
+
+    /// Re-reads the style and redraws visible icons in place (`NIM_MODIFY`) only if it changed.
+    pub fn restyle(&mut self, hwnd: HWND) -> Result<(), Error> {
+        self.restyle_to(current_style(), |id, icon, tip| {
+            tray::modify(hwnd, id, icon, tip)
         })
     }
 
-    /// Switches to `style`; does nothing (no `apply`, same icon) if it equals the current one.
+    /// Switches to `style`; does nothing (no `apply`, same icons) if it equals the current one.
+    /// `apply` is called for visible slots only.
     pub fn restyle_to(
         &mut self,
         style: Style,
-        apply: impl FnOnce(&OwnedIcon) -> Result<(), Error>,
+        mut apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
     ) -> Result<(), Error> {
         if style == self.style {
             return Ok(());
         }
-        let new = render::icon(&self.text, style.size, style.color)?;
+        let icons = self.render_all(style)?;
         self.style = style;
-        replace_icon(&mut self.icon, new, apply);
+        for (slot, new) in self.slots.iter_mut().zip(icons) {
+            if slot.visible {
+                let id = slot.id;
+                replace_icon(&mut slot.icon, new, |i| apply(id, i, &slot.tip));
+            } else {
+                slot.icon = new;
+            }
+        }
         Ok(())
     }
 
-    /// Explorer restarted: redraw with the current style and add every icon again. A failed
-    /// redraw keeps the old icon and style; each failed add is logged on its own.
-    pub fn readd(&mut self, hwnd: HWND, ids: &[u32], tip: &str) {
+    /// Shows `text` and `tip` on the metric's icon. No redraw if the text is unchanged, no
+    /// `apply` if nothing changed; a hidden slot only stores the values.
+    #[cfg_attr(not(test), allow(dead_code))] // wired by the tick in S4-T4
+    pub fn update_to(
+        &mut self,
+        metric: Metric,
+        text: String,
+        tip: String,
+        mut apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let style = self.style;
+        let slot = &mut self.slots[metric as usize];
+        if slot.text == text {
+            if slot.tip != tip {
+                slot.tip = tip;
+                // Returned, not logged like in replace_icon: no icon to keep, the next tick retries.
+                if slot.visible {
+                    apply(slot.id, &slot.icon, &slot.tip)?;
+                }
+            }
+            return Ok(());
+        }
+        let new = render::icon(&text, style.size, style.color)?;
+        slot.text = text;
+        slot.tip = tip;
+        if slot.visible {
+            let id = slot.id;
+            replace_icon(&mut slot.icon, new, |i| apply(id, i, &slot.tip));
+        } else {
+            slot.icon = new;
+        }
+        Ok(())
+    }
+
+    #[allow(dead_code)] // wired by the tick in S4-T4
+    pub fn update(
+        &mut self,
+        hwnd: HWND,
+        metric: Metric,
+        text: String,
+        tip: String,
+    ) -> Result<(), Error> {
+        self.update_to(metric, text, tip, |id, icon, tip| {
+            tray::modify(hwnd, id, icon, tip)
+        })
+    }
+
+    /// Explorer restarted: redraw with the current style and add every visible icon again. A
+    /// failed redraw keeps the old icons and style; each failed add is logged on its own.
+    pub fn readd(&mut self, hwnd: HWND) {
         let style = current_style();
-        match render::icon(&self.text, style.size, style.color) {
-            Ok(icon) => {
+        match self.render_all(style) {
+            Ok(icons) => {
                 self.style = style;
-                self.icon = icon;
+                for (slot, icon) in self.slots.iter_mut().zip(icons) {
+                    slot.icon = icon;
+                }
             }
             Err(e) => log::log("ERROR", &e.to_string()),
         }
-        for &id in ids {
-            if let Err(e) = tray::add(hwnd, id, &self.icon, tip) {
+        for slot in self.slots.iter().filter(|s| s.visible) {
+            if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
                 log::log("ERROR", &e.to_string());
             }
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,30 +344,84 @@ mod tests {
     fn fr_2_ac5_restyle_only_when_style_differs() {
         let _g = render::gdi_lock();
         let mut state = State::new(0).expect("state");
-        let before = state.icon.handle();
+        let before: Vec<_> = state.slots.iter().map(|s| s.icon.handle()).collect();
         let same = state.style;
         let mut calls = 0;
         state
-            .restyle_to(same, |_| {
+            .restyle_to(same, |_, _, _| {
                 calls += 1;
                 Ok(())
             })
             .expect("restyle");
         assert_eq!(calls, 0);
-        assert_eq!(state.icon.handle(), before);
+        for (slot, b) in state.slots.iter().zip(&before) {
+            assert_eq!(slot.icon.handle(), *b);
+        }
         let other = Style {
             color: same.color ^ 0xFF_FFFF,
             ..same
         };
         state
-            .restyle_to(other, |_| {
+            .restyle_to(other, |_, _, _| {
                 calls += 1;
                 Ok(())
             })
             .expect("restyle");
-        assert_eq!(calls, 1);
+        assert_eq!(calls, 2); // one per visible slot
         assert_eq!(state.style, other);
-        assert_ne!(state.icon.handle(), before);
+        for (slot, b) in state.slots.iter().zip(&before) {
+            assert_ne!(slot.icon.handle(), *b);
+        }
+    }
+
+    #[test]
+    fn fr_4_ac3_redraw_count_equals_value_changes() {
+        let _g = render::gdi_lock();
+        for metric in Metric::ALL {
+            let mut state = State::new(0).expect("state");
+            let (mut redraws, mut applies) = (0, 0);
+            for v in [None, Some(5), Some(5), Some(7), Some(7), None, Some(7)] {
+                let tip = match metric {
+                    Metric::Cpu => text::cpu_tip(v),
+                    Metric::Ram => text::ram_tip(v, 0, 0),
+                };
+                let before = state.slots[metric as usize].icon.handle();
+                state
+                    .update_to(metric, render::format_value(v), tip, |_, _, _| {
+                        applies += 1;
+                        Ok(())
+                    })
+                    .expect("update");
+                if state.slots[metric as usize].icon.handle() != before {
+                    redraws += 1;
+                }
+            }
+            assert_eq!((redraws, applies), (4, 4));
+        }
+    }
+
+    #[test]
+    fn fr_3_ac2_tip_only_change_does_not_redraw() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(0).expect("state");
+        let before = state.slots[Metric::Cpu as usize].icon.handle();
+        let mut applies = 0;
+        let same_text = state.slots[Metric::Cpu as usize].text.clone();
+        state
+            .update_to(Metric::Cpu, same_text, "other".into(), |_, _, tip| {
+                assert_eq!(tip, "other");
+                applies += 1;
+                Ok(())
+            })
+            .expect("update");
+        assert_eq!(applies, 1);
+        assert_eq!(state.slots[Metric::Cpu as usize].icon.handle(), before);
+    }
+
+    #[test]
+    fn fr_1_2_metric_ids_are_distinct() {
+        assert_ne!(Metric::Cpu.id(), Metric::Ram.id());
+        assert!(Metric::ALL.iter().all(|m| m.id() != 0));
     }
 
     #[test]

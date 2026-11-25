@@ -15,3 +15,6 @@ One line each: date – decision – reason.
 2026-11-24 – `OwnedIcon::stock()` removed – the runtime icon is always drawn.
 2026-11-24 – «100» rendering: keep the current condensed «100» for now, final choice (condensed «100» or clamp to «99») deferred to stage 4 – at 24/32 px it reads well, at 16 px glyphs are 5 px wide, zeros have a grey middle and the «1» hugs the left edge; judge with live values at 100% scale (16 px).
 2026-11-24 – Window procedure takes `State` out of the `thread_local` (`with_state`) instead of holding a `RefCell` borrow across `Shell_NotifyIconW`: a re-entrant message during the Shell call finds no state and is ignored, no borrow panic.
+2026-11-25 – RAM tooltip uses GB = 2^30 bytes (matches Task Manager) with a decimal comma, e.g. «6,3 из 15,9 ГБ».
+2026-11-25 – Tooltip labels are «CPU» and «RAM», the same words as the menu items (Q3).
+2026-11-25 – `NIF_SHOWTIP` is set in `NIM_MODIFY` as well as `NIM_ADD`: learn.microsoft.com NOTIFYICONDATAW does not say the flag carries over from `NIM_ADD`, so the standard tooltip is requested on every call.

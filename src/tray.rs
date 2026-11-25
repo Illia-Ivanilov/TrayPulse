@@ -100,11 +100,13 @@ pub fn add(hwnd: HWND, id: u32, icon: &OwnedIcon, tip: &str) -> Result<(), Error
     Ok(())
 }
 
-/// Replaces the picture of an existing icon (`NIM_MODIFY`, icon only).
-pub fn modify(hwnd: HWND, id: u32, icon: &OwnedIcon) -> Result<(), Error> {
+/// Replaces picture and tooltip of an existing icon (`NIM_MODIFY`). `NIF_SHOWTIP` keeps the
+/// standard tooltip under `NOTIFYICON_VERSION_4`, as in `add`.
+pub fn modify(hwnd: HWND, id: u32, icon: &OwnedIcon, tip: &str) -> Result<(), Error> {
     let mut nid = data(hwnd, id);
-    nid.uFlags = NIF_ICON;
+    nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     nid.hIcon = icon.handle();
+    nid.szTip = copy_tip(tip);
     // SAFETY: `nid` is initialised with the right cbSize and outlives the call.
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid).ok()? };
     Ok(())
