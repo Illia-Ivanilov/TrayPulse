@@ -1,5 +1,8 @@
 //! Stopwatch / countdown state machine. Pure: every method takes `now`.
 
+// ponytail: toggle, reset and Countdown get callers in S5-T4/T5; drop this allow there.
+#![allow(dead_code)]
+
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -2,9 +2,11 @@
 
 use crate::error::Error;
 use crate::render::{self, OwnedIcon};
+use crate::sources::timer::{self, Mode, Timer};
 use crate::sources::{cpu, mem};
 use crate::tray::{self, WM_TRAY};
 use crate::{log, text, theme};
+use std::time::Instant;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -140,10 +142,11 @@ fn note<T>(failed: &mut bool, r: Result<T, Error>, mut log_error: impl FnMut(&Er
 pub enum Metric {
     Cpu,
     Ram,
+    Timer,
 }
 
 impl Metric {
-    pub const ALL: [Metric; 2] = [Metric::Cpu, Metric::Ram];
+    pub const ALL: [Metric; 3] = [Metric::Cpu, Metric::Ram, Metric::Timer];
 
     /// `uID` of the tray icon (FR-1.2: one per metric); never 0.
     pub const fn id(self) -> u32 {
@@ -162,9 +165,10 @@ pub struct Slot {
 
 /// State reachable from the window procedure; `slots` is indexed by `Metric as usize`.
 pub struct State {
-    pub slots: [Slot; 2],
+    pub slots: [Slot; 3],
     pub style: Style,
     cpu: cpu::Cpu,
+    timer: Timer,
     /// Last read of each source failed; logged only on the ok-to-error transition.
     cpu_failed: bool,
     mem_failed: bool,
@@ -174,22 +178,28 @@ impl State {
     pub fn new() -> Result<State, Error> {
         let style = current_style();
         let shown = render::format_value(None);
-        let slot = |m: Metric, tip: String| -> Result<Slot, Error> {
+        let slot = |m: Metric, shown: String, tip: String| -> Result<Slot, Error> {
             Ok(Slot {
                 id: m.id(),
                 icon: render::icon(&shown, style.size, style.color)?,
-                text: shown.clone(),
+                text: shown,
                 tip,
                 visible: true,
             })
         };
         Ok(State {
             slots: [
-                slot(Metric::Cpu, text::cpu_tip(None))?,
-                slot(Metric::Ram, text::ram_tip(None, 0, 0))?,
+                slot(Metric::Cpu, shown.clone(), text::cpu_tip(None))?,
+                slot(Metric::Ram, shown, text::ram_tip(None, 0, 0))?,
+                slot(
+                    Metric::Timer,
+                    render::format_value(Some(0)),
+                    text::timer_tip(true, false, "0:00"),
+                )?,
             ],
             style,
             cpu: cpu::Cpu::default(),
+            timer: Timer::new(Mode::Stopwatch),
             cpu_failed: false,
             mem_failed: false,
         })
@@ -220,6 +230,34 @@ impl State {
             mem.map_or(0, |m| mem::tenths_of_gb(m.total)),
         );
         self.report(hwnd, Metric::Ram, mem.map(|m| m.load), tip);
+
+        // `finished` is used by the end notification (S5-T6).
+        if let Err(e) = self.timer_to(Instant::now(), |id, icon, tip| {
+            tray::modify(hwnd, id, icon, tip)
+        }) {
+            log::log("ERROR", &e.to_string());
+        }
+    }
+
+    /// Polls the timer and shows its value on the third icon. Returns `true` once when a
+    /// countdown has just finished.
+    pub fn timer_to(
+        &mut self,
+        now: Instant,
+        apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) -> Result<bool, Error> {
+        let finished = self.timer.poll(now);
+        let text = render::format_value(Some(timer::icon_value(&self.timer, now)));
+        let (stopwatch, shown) = match self.timer.mode() {
+            Mode::Stopwatch => (true, timer::clock(self.timer.elapsed(now), false)),
+            Mode::Countdown(_) => (
+                false,
+                timer::clock(self.timer.remaining(now).unwrap_or_default(), true),
+            ),
+        };
+        let tip = text::timer_tip(stopwatch, self.timer.is_paused(), &shown);
+        self.update_to(Metric::Timer, text, tip, apply)?;
+        Ok(finished)
     }
 
     fn report(&mut self, hwnd: HWND, metric: Metric, value: Option<u32>, tip: String) {
@@ -333,6 +371,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use windows::Win32::UI::WindowsAndMessaging::WM_PAINT;
 
     #[test]
@@ -443,7 +482,7 @@ mod tests {
                 Ok(())
             })
             .expect("restyle");
-        assert_eq!(calls, 2); // one per visible slot
+        assert_eq!(calls, 3); // one per visible slot
         assert_eq!(state.style, other);
         for (slot, b) in state.slots.iter().zip(&before) {
             assert_ne!(slot.icon.handle(), *b);
@@ -453,13 +492,13 @@ mod tests {
     #[test]
     fn fr_4_ac3_redraw_count_equals_value_changes() {
         let _g = render::gdi_lock();
-        for metric in Metric::ALL {
+        for metric in [Metric::Cpu, Metric::Ram] {
             let mut state = State::new().expect("state");
             let (mut redraws, mut applies) = (0, 0);
             for v in [None, Some(5), Some(5), Some(7), Some(7), None, Some(7)] {
                 let tip = match metric {
                     Metric::Cpu => text::cpu_tip(v),
-                    Metric::Ram => text::ram_tip(v, 0, 0),
+                    _ => text::ram_tip(v, 0, 0),
                 };
                 let before = state.slots[metric as usize].icon.handle();
                 state
@@ -558,9 +597,10 @@ mod tests {
         let _g = render::gdi_lock();
         let mut state = State::new().expect("state");
         assert_eq!(state.toggle(Metric::Cpu), Some(false));
-        assert_eq!(state.toggle(Metric::Ram), None);
-        assert!(state.slots[Metric::Ram as usize].visible);
+        assert_eq!(state.toggle(Metric::Ram), Some(false));
+        assert!(state.slots[Metric::Timer as usize].visible);
         assert_eq!(state.toggle(Metric::Cpu), Some(true));
+        assert_eq!(state.toggle(Metric::Ram), Some(true));
     }
 
     #[test]
@@ -579,7 +619,62 @@ mod tests {
     #[test]
     fn fr_1_2_metric_ids_are_distinct() {
         assert_ne!(Metric::Cpu.id(), Metric::Ram.id());
+        assert_ne!(Metric::Cpu.id(), Metric::Timer.id());
+        assert_ne!(Metric::Ram.id(), Metric::Timer.id());
         assert!(Metric::ALL.iter().all(|m| m.id() != 0));
+    }
+
+    #[test]
+    fn fr_5_ac6_stopped_timer_not_redrawn() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        let before = state.slots[Metric::Timer as usize].icon.handle();
+        let t0 = Instant::now();
+        for n in 0..120 {
+            let finished = state
+                .timer_to(t0 + Duration::from_secs(n), |_, _, _| {
+                    panic!("apply for a stopped timer")
+                })
+                .expect("timer");
+            assert!(!finished);
+        }
+        assert_eq!(state.slots[Metric::Timer as usize].icon.handle(), before);
+    }
+
+    #[test]
+    fn fr_5_ac6_running_countdown_redraws_only_on_change() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        let t0 = Instant::now();
+        state.timer = Timer::new(Mode::Countdown(Duration::from_secs(120)));
+        state.timer.toggle(t0);
+        let (mut redraws, mut applies, mut finished) = (0, 0, 0);
+        let mut expected = 0;
+        let mut last = 0;
+        for n in 0..=130 {
+            let now = t0 + Duration::from_secs(n);
+            let v = timer::icon_value(&state.timer, now);
+            if v != last {
+                expected += 1;
+                last = v;
+            }
+            let before = state.slots[Metric::Timer as usize].icon.handle();
+            finished += u32::from(
+                state
+                    .timer_to(now, |_, _, _| {
+                        applies += 1;
+                        Ok(())
+                    })
+                    .expect("timer"),
+            );
+            if state.slots[Metric::Timer as usize].icon.handle() != before {
+                redraws += 1;
+            }
+        }
+        assert_eq!(redraws, expected);
+        assert_eq!(redraws, 62); // 2, then 60 ... 1, then 0
+        assert_eq!(applies, 121); // the tip changes every second until the end
+        assert_eq!(finished, 1);
     }
 
     #[test]

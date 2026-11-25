@@ -66,7 +66,7 @@ After MR 1 the tray shows a third icon «0» (stopwatch, stopped) with the toolt
 - **Covers**: FR-5 AC3.
 - **Depends on**: S5-T1.
 
-### S5-T3 – Third slot: timer icon on the 1 s tick, no redraw while stopped
+### S5-T3 – Third slot: timer icon on the 1 s tick, no redraw while stopped – DONE
 - **Files**: `src/app.rs`, `src/main.rs` (only `Metric::ALL` users, if any change), `src/sources/timer.rs` (remove the dead-code allow).
 - **What**:
   - `Metric::Timer` (id 3), `Metric::ALL` and `State::slots` grow to 3; the timer slot starts visible with `format_value(Some(0))` and `timer_tip(true, false, "0:00")`. No menu checkbox for it (Q2).

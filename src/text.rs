@@ -29,15 +29,11 @@ pub fn ram_tip(load: Option<u32>, used_tenths: u64, total_tenths: u64) -> String
     }
 }
 
-#[allow(dead_code)] // wired in S5-T3
 const TIMER_LABEL: &str = "Таймер";
-#[allow(dead_code)]
 const STOPWATCH_LABEL: &str = "Секундомер";
-#[allow(dead_code)]
 const PAUSED_SUFFIX: &str = " (пауза)";
 
 /// Tooltip of the timer icon; `clock` is the `m:ss` string.
-#[allow(dead_code)]
 pub fn timer_tip(stopwatch: bool, paused: bool, clock: &str) -> String {
     let label = if stopwatch {
         STOPWATCH_LABEL
