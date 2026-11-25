@@ -12,6 +12,7 @@ mod tray;
 use app::{Event, MenuCommand, Metric, State};
 use error::Error;
 use std::cell::{Cell, RefCell};
+use std::time::Instant;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -99,6 +100,13 @@ unsafe extern "system" fn wnd_proc(
         }
         Some(Event::Tick) => {
             with_state(|s| s.tick(hwnd));
+            return LRESULT(0);
+        }
+        Some(Event::TimerToggle) => {
+            with_state(|s| {
+                s.toggle_timer(Instant::now());
+                s.refresh_timer(hwnd);
+            });
             return LRESULT(0);
         }
         Some(Event::ShowMenu { x, y }) => {

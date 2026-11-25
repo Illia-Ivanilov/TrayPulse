@@ -9,6 +9,7 @@ use crate::{log, text, theme};
 use std::time::Instant;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
+use windows::Win32::UI::Shell::NIN_SELECT;
 use windows::Win32::UI::WindowsAndMessaging::{
     SM_CXSMICON, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_SETTINGCHANGE, WM_TIMER,
 };
@@ -28,7 +29,12 @@ pub enum Event {
     StyleChanged,
     /// The poll timer fired: sample CPU and RAM.
     Tick,
+    /// Left click or keyboard select on the timer icon: start or pause.
+    TimerToggle,
 }
+
+/// `NIN_SELECT | NINF_KEY` (shellapi.h: NINF_KEY = 1); the `windows` crate has no constant for it.
+const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 /// Id of the poll timer on the hidden window.
 pub const POLL_TIMER_ID: usize = 1;
@@ -75,6 +81,13 @@ pub fn classify(msg: u32, wparam: WPARAM, lparam: LPARAM, taskbar_created: u32) 
             x: (wparam.0 & 0xFFFF) as u16 as i16 as i32,
             y: ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32,
         }),
+        // Left click / keyboard select; the icon id is HIWORD(lparam). Other icons: not ours.
+        WM_TRAY
+            if matches!(lparam.0 as u32 & 0xFFFF, NIN_SELECT | NIN_KEYSELECT)
+                && (lparam.0 as u32 >> 16) == Metric::Timer.id() =>
+        {
+            Some(Event::TimerToggle)
+        }
         // Any setting change (incl. ImmersiveColorSet) re-reads the style; see docs/decisions.md.
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => Some(Event::StyleChanged),
         WM_TIMER if wparam.0 == POLL_TIMER_ID => Some(Event::Tick),
@@ -232,9 +245,19 @@ impl State {
         self.report(hwnd, Metric::Ram, mem.map(|m| m.load), tip);
 
         // `finished` is used by the end notification (S5-T6).
+        self.refresh_timer(hwnd);
+    }
+
+    /// `timer_to` now, applied to the real tray icon.
+    pub fn refresh_timer(&mut self, hwnd: HWND) -> bool {
         self.timer_to(Instant::now(), |id, icon, tip| {
             tray::modify(hwnd, id, icon, tip)
-        });
+        })
+    }
+
+    /// Starts or pauses the timer (the field stays private to this module).
+    pub fn toggle_timer(&mut self, now: Instant) {
+        self.timer.toggle(now);
     }
 
     /// Polls the timer and shows its value on the third icon. Returns `true` once when a
@@ -683,6 +706,46 @@ mod tests {
             |_: u32, _: &OwnedIcon, _: &str| Err(Error::Windows(windows::core::Error::empty()));
         assert!(state.timer_to(t0, fail));
         assert!(!state.timer_to(t0 + Duration::from_secs(1), fail));
+    }
+
+    #[test]
+    fn fr_5_ac4_select_on_timer_icon_maps_to_toggle() {
+        let lp = |event: u32, id: u32| LPARAM(((id << 16) | event) as isize);
+        let timer = Metric::Timer.id();
+        for ev in [NIN_SELECT, NIN_KEYSELECT] {
+            assert_eq!(
+                classify(WM_TRAY, WPARAM(0), lp(ev, timer), 0xC123),
+                Some(Event::TimerToggle)
+            );
+            for m in [Metric::Cpu, Metric::Ram] {
+                assert_eq!(classify(WM_TRAY, WPARAM(0), lp(ev, m.id()), 0xC123), None);
+            }
+        }
+        assert_eq!(
+            classify(WM_TRAY, WPARAM(0), lp(WM_CONTEXTMENU, timer), 0xC123),
+            Some(Event::ShowMenu { x: 0, y: 0 })
+        );
+    }
+
+    #[test]
+    fn fr_5_ac4_toggle_shows_at_once() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(5);
+        state.toggle_timer(t0);
+        state.timer_to(t1, |_, _, _| Ok(()));
+        let tip = |s: &State| s.slots[Metric::Timer as usize].tip.clone();
+        let running = tip(&state);
+        // Pause and show at the same instant: the tip changes now, with one apply, not on the next tick.
+        state.toggle_timer(t1);
+        let mut applies = 0;
+        state.timer_to(t1, |_, _, _| {
+            applies += 1;
+            Ok(())
+        });
+        assert_eq!(applies, 1);
+        assert_ne!(tip(&state), running);
     }
 
     #[test]

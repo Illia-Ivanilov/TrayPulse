@@ -82,7 +82,7 @@ After MR 1 the tray shows a third icon «0» (stopwatch, stopped) with the toolt
 - **Depends on**: S5-T2. MR 1 ends here.
 - **Check by hand**: the third icon appears and survives an Explorer restart; «Выход» removes all three; CPU and RAM can both be hidden, the timer icon stays.
 
-### S5-T4 – Left click on the timer icon starts and pauses
+### S5-T4 – Left click on the timer icon starts and pauses – DONE
 - **Files**: `src/app.rs`, `src/main.rs`.
 - **What**:
   - `classify`: `WM_TRAY` with `LOWORD(lparam)` = `NIN_SELECT` or `NIN_KEYSELECT` and `HIWORD(lparam)` = `Metric::Timer.id()` → `Event::TimerToggle`; a click on CPU or RAM → `None`.
