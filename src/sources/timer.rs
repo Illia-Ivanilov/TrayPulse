@@ -282,6 +282,9 @@ mod tests {
         );
         let near_end = t0 + Duration::from_secs(600) - Duration::from_micros(200);
         assert_eq!(end_delay_ms(&t, near_end), Some(1));
+        // WM_TIMER fired 10 ms before the end: the re-arm waits the rest.
+        let early = t0 + Duration::from_secs(600) - Duration::from_millis(10);
+        assert_eq!(end_delay_ms(&t, early), Some(10));
         t.toggle(t0 + Duration::from_secs(1));
         assert_eq!(end_delay_ms(&t, t0 + Duration::from_secs(2)), None); // paused
         let mut sw = Timer::new(Mode::Stopwatch);

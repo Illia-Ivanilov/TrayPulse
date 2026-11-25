@@ -73,14 +73,19 @@ fn with_state(f: impl FnOnce(&mut State)) -> bool {
     true
 }
 
-/// Sets the one-shot timer for the exact end of a running countdown; the same id replaces a
-/// pending one. A failure only means the end is noticed by the 1 s tick instead.
+/// Sets the one-shot timer for the exact end of a running countdown (the same id replaces a
+/// pending one) and kills it when nothing is running, so pause/reset leave no stale timer. A
+/// `SetTimer` failure only means the end is noticed by the 1 s tick instead.
 fn arm_end_timer(s: &State, hwnd: HWND) {
-    if let Some(ms) = s.end_delay(Instant::now()) {
-        // SAFETY: our own window on this thread, no callback (WM_TIMER).
-        if unsafe { SetTimer(Some(hwnd), app::END_TIMER_ID, ms, None) } == 0 {
-            log::log("ERROR", &windows::core::Error::from_thread().to_string());
+    match s.end_delay(Instant::now()) {
+        Some(ms) => {
+            // SAFETY: our own window on this thread, no callback (WM_TIMER).
+            if unsafe { SetTimer(Some(hwnd), app::END_TIMER_ID, ms, None) } == 0 {
+                log::log("ERROR", &windows::core::Error::from_thread().to_string());
+            }
         }
+        // SAFETY: our own window and timer id; failing when no such timer exists is fine.
+        None => _ = unsafe { KillTimer(Some(hwnd), app::END_TIMER_ID) },
     }
 }
 
@@ -111,11 +116,15 @@ unsafe extern "system" fn wnd_proc(
         }
         Some(Event::Tick) => {
             if wparam.0 == app::END_TIMER_ID {
-                // One-shot: stop it so it does not repeat; a stale fire is harmless (poll is idempotent).
-                // SAFETY: our own window and timer id on this thread.
-                let _ = unsafe { KillTimer(Some(hwnd), app::END_TIMER_ID) };
+                // Timer only, no CPU/RAM sample. The message may come a few ms before the end:
+                // re-arm while a countdown still runs. If the state is taken, the 1 s poll covers it.
+                with_state(|s| {
+                    s.refresh_timer(hwnd);
+                    arm_end_timer(s, hwnd);
+                });
+            } else {
+                with_state(|s| s.tick(hwnd));
             }
-            with_state(|s| s.tick(hwnd));
             return LRESULT(0);
         }
         Some(Event::TimerToggle) => {

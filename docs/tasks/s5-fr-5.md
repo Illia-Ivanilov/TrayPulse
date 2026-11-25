@@ -166,6 +166,8 @@ After MR 1 the tray shows a third icon «0» (stopwatch, stopped) with the toolt
 - [ ] FR-5 AC7: sleep behaviour observed and written to `docs/decisions.md`.
 - [ ] CPU and RAM can both be hidden; the timer icon always stays.
 - [ ] Theme switch recolours all three icons without restart.
+- [ ] Enter and Space each toggle the timer once (Enter may double-fire under NOTIFYICON_VERSION_4).
+- [ ] Hover the timer icon after the balloon: the tooltip still shows.
 - [ ] Task Manager details after 15 minutes with a running stopwatch: Private Bytes ≤ 10 MB, GDI objects flat, idle CPU < 0.5 %.
 
 ## Acceptance coverage

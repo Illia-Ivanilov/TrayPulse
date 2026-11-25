@@ -126,7 +126,7 @@ pub fn modify(hwnd: HWND, id: u32, icon: &OwnedIcon, tip: &str) -> Result<(), Er
 /// Balloon / toast notification on an existing icon; picture and tooltip stay as they are.
 pub fn notify(hwnd: HWND, id: u32, title: &str, body: &str) -> Result<(), Error> {
     let mut nid = data(hwnd, id);
-    nid.uFlags = NIF_INFO;
+    nid.uFlags = NIF_INFO | NIF_SHOWTIP;
     nid.dwInfoFlags = NIIF_INFO;
     nid.szInfoTitle = copy_wide::<64>(title);
     nid.szInfo = copy_wide::<256>(body);

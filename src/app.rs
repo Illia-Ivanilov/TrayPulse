@@ -33,8 +33,8 @@ pub enum Event {
     TimerToggle,
 }
 
-/// `NIN_SELECT | NINF_KEY`. UNVERIFIED: `NINF_KEY` = 1 is in the `windows` crate, but neither the
-/// crate nor learn.microsoft.com (via Context7) gives `NIN_KEYSELECT`; the formula is from shellapi.h.
+/// `NIN_SELECT | NINF_KEY` = 0x401 per shellapi.h. `NINF_KEY` and `NIN_SELECT` are in the `windows`
+/// crate; `NIN_KEYSELECT` itself is not, and the value is not on learn.microsoft.com: check by hand.
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 /// Id of the poll timer on the hidden window.
@@ -308,7 +308,10 @@ impl State {
                 Some(m) => Mode::Countdown(Duration::from_secs(u64::from(*m) * 60)),
                 None => return,
             },
-            MenuCommand::Reset => return self.timer.reset(now),
+            MenuCommand::Reset => {
+                self.timer.reset(now);
+                return;
+            }
             _ => return,
         };
         self.timer = Timer::new(mode);
