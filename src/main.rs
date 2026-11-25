@@ -19,8 +19,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetTimer,
-    WINDOW_EX_STYLE, WM_DESTROY, WNDCLASSW, WS_OVERLAPPED,
+    KillTimer, MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SetTimer, WINDOW_EX_STYLE, WM_DESTROY, WNDCLASSW, WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
 
@@ -73,6 +73,17 @@ fn with_state(f: impl FnOnce(&mut State)) -> bool {
     true
 }
 
+/// Sets the one-shot timer for the exact end of a running countdown; the same id replaces a
+/// pending one. A failure only means the end is noticed by the 1 s tick instead.
+fn arm_end_timer(s: &State, hwnd: HWND) {
+    if let Some(ms) = s.end_delay(Instant::now()) {
+        // SAFETY: our own window on this thread, no callback (WM_TIMER).
+        if unsafe { SetTimer(Some(hwnd), app::END_TIMER_ID, ms, None) } == 0 {
+            log::log("ERROR", &windows::core::Error::from_thread().to_string());
+        }
+    }
+}
+
 unsafe extern "system" fn wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -99,6 +110,11 @@ unsafe extern "system" fn wnd_proc(
             return LRESULT(0);
         }
         Some(Event::Tick) => {
+            if wparam.0 == app::END_TIMER_ID {
+                // One-shot: stop it so it does not repeat; a stale fire is harmless (poll is idempotent).
+                // SAFETY: our own window and timer id on this thread.
+                let _ = unsafe { KillTimer(Some(hwnd), app::END_TIMER_ID) };
+            }
             with_state(|s| s.tick(hwnd));
             return LRESULT(0);
         }
@@ -106,6 +122,7 @@ unsafe extern "system" fn wnd_proc(
             with_state(|s| {
                 s.toggle_timer(Instant::now());
                 s.refresh_timer(hwnd);
+                arm_end_timer(s, hwnd);
             });
             return LRESULT(0);
         }
@@ -151,6 +168,7 @@ unsafe extern "system" fn wnd_proc(
             with_state(|s| {
                 s.timer_command(c, Instant::now());
                 s.refresh_timer(hwnd);
+                arm_end_timer(s, hwnd);
             });
             return LRESULT(0);
         }

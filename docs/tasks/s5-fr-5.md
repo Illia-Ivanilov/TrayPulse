@@ -131,7 +131,7 @@ After MR 1 the tray shows a third icon «0» (stopwatch, stopped) with the toolt
 - **Depends on**: S5-T5.
 - **Check by hand**: a 5 min timer shows one balloon «Таймер / Таймер на 5 мин завершён»; with Do Not Disturb on, note whether it appears in the notification centre.
 
-### S5-T7 – Exact end: one-shot timer for the countdown end
+### S5-T7 – Exact end: one-shot timer for the countdown end – DONE
 - **Files**: `src/app.rs`, `src/main.rs`, `src/sources/timer.rs` (if a helper is needed).
 - **What** (Q4 default b):
   - `const END_TIMER_ID: usize = 2;` `classify` maps `WM_TIMER` with it to `Event::Tick` as well.

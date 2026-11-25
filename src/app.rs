@@ -39,6 +39,8 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 /// Id of the poll timer on the hidden window.
 pub const POLL_TIMER_ID: usize = 1;
+/// Id of the one-shot timer set for the exact end of a countdown.
+pub const END_TIMER_ID: usize = 2;
 /// Sampling interval (FR-3 AC2, FR-4 AC1); becomes config at stage 8.
 pub const POLL_INTERVAL_MS: u32 = 1000;
 
@@ -141,7 +143,7 @@ pub fn classify(msg: u32, wparam: WPARAM, lparam: LPARAM, taskbar_created: u32) 
         }
         // Any setting change (incl. ImmersiveColorSet) re-reads the style; see docs/decisions.md.
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => Some(Event::StyleChanged),
-        WM_TIMER if wparam.0 == POLL_TIMER_ID => Some(Event::Tick),
+        WM_TIMER if wparam.0 == POLL_TIMER_ID || wparam.0 == END_TIMER_ID => Some(Event::Tick),
         WM_COMMAND => MenuCommand::from_id((wparam.0 & 0xFFFF) as u16).map(Event::Command),
         _ => None,
     }
@@ -329,6 +331,11 @@ impl State {
         {
             log::log("ERROR", &e.to_string());
         }
+    }
+
+    /// Delay for the one-shot end timer, see `timer::end_delay_ms`.
+    pub fn end_delay(&self, now: Instant) -> Option<u32> {
+        timer::end_delay_ms(&self.timer, now)
     }
 
     /// Notification text for the countdown that just ended.
@@ -642,13 +649,22 @@ mod tests {
     }
 
     #[test]
+    fn fr_5_ac7_end_timer_maps_to_tick() {
+        assert_ne!(POLL_TIMER_ID, END_TIMER_ID);
+        assert_eq!(
+            classify(WM_TIMER, WPARAM(END_TIMER_ID), LPARAM(0), 0xC123),
+            Some(Event::Tick)
+        );
+    }
+
+    #[test]
     fn fr_3_ac2_timer_message_maps_to_tick() {
         assert_eq!(
             classify(WM_TIMER, WPARAM(POLL_TIMER_ID), LPARAM(0), 0xC123),
             Some(Event::Tick)
         );
         assert_eq!(
-            classify(WM_TIMER, WPARAM(POLL_TIMER_ID + 1), LPARAM(0), 0xC123),
+            classify(WM_TIMER, WPARAM(END_TIMER_ID + 1), LPARAM(0), 0xC123),
             None
         );
     }

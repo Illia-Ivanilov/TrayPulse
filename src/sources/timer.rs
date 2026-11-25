@@ -120,6 +120,13 @@ pub fn clock(d: Duration, round_up: bool) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// Milliseconds until a running countdown ends, rounded up and at least 1; `None` otherwise.
+pub fn end_delay_ms(t: &Timer, now: Instant) -> Option<u32> {
+    let left = t.remaining(now).filter(|_| t.is_running())?;
+    let ms = left.as_nanos().div_ceil(1_000_000).max(1);
+    Some(u32::try_from(ms).unwrap_or(u32::MAX))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +268,24 @@ mod tests {
         assert_eq!(t.elapsed(t0 - s(1)), Duration::ZERO);
         t.toggle(t0 - s(1));
         assert_eq!(t.elapsed(t0 - s(2)), Duration::ZERO);
+    }
+
+    #[test]
+    fn fr_5_ac7_end_delay() {
+        let t0 = Instant::now();
+        let mut t = Timer::new(Mode::Countdown(Duration::from_secs(600)));
+        assert_eq!(end_delay_ms(&t, t0), None); // stopped
+        t.toggle(t0);
+        assert_eq!(
+            end_delay_ms(&t, t0 + Duration::from_millis(1500)),
+            Some(598_500)
+        );
+        let near_end = t0 + Duration::from_secs(600) - Duration::from_micros(200);
+        assert_eq!(end_delay_ms(&t, near_end), Some(1));
+        t.toggle(t0 + Duration::from_secs(1));
+        assert_eq!(end_delay_ms(&t, t0 + Duration::from_secs(2)), None); // paused
+        let mut sw = Timer::new(Mode::Stopwatch);
+        sw.toggle(t0);
+        assert_eq!(end_delay_ms(&sw, t0), None);
     }
 }
