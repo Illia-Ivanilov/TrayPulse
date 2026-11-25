@@ -202,6 +202,7 @@ impl State {
         if slot.text == text {
             if slot.tip != tip {
                 slot.tip = tip;
+                // Returned, not logged like in replace_icon: no icon to keep, the next tick retries.
                 if slot.visible {
                     apply(slot.id, &slot.icon, &slot.tip)?;
                 }
@@ -403,9 +404,9 @@ mod tests {
     fn fr_3_ac2_tip_only_change_does_not_redraw() {
         let _g = render::gdi_lock();
         let mut state = State::new(0).expect("state");
-        let before = state.slots[0].icon.handle();
+        let before = state.slots[Metric::Cpu as usize].icon.handle();
         let mut applies = 0;
-        let same_text = state.slots[0].text.clone();
+        let same_text = state.slots[Metric::Cpu as usize].text.clone();
         state
             .update_to(Metric::Cpu, same_text, "other".into(), |_, _, tip| {
                 assert_eq!(tip, "other");
@@ -414,7 +415,7 @@ mod tests {
             })
             .expect("update");
         assert_eq!(applies, 1);
-        assert_eq!(state.slots[0].icon.handle(), before);
+        assert_eq!(state.slots[Metric::Cpu as usize].icon.handle(), before);
     }
 
     #[test]

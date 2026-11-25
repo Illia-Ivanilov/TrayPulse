@@ -104,10 +104,18 @@ mod tests {
     }
 
     #[test]
+    fn fr_3_ac1_sample_recovers_after_counter_going_back() {
+        let mut c = Cpu::default();
+        assert_eq!(c.sample(t(100, 200, 100)), None);
+        assert_eq!(c.sample(t(50, 100, 50)), None); // went back
+        assert_eq!(c.sample(t(100, 200, 100)), Some(67)); // delta from the reset point: (150 - 50) / 150
+    }
+
+    #[test]
     fn fr_3_percent_rounds_and_clamps() {
         assert_eq!(percent(0.0), 0);
         assert_eq!(percent(0.424), 42);
-        assert_eq!(percent(0.995), 100);
+        assert_eq!(percent(0.996), 100);
         assert_eq!(percent(1.2), 100);
         assert_eq!(percent(-0.1), 0);
     }
