@@ -70,7 +70,7 @@ Acceptance criteria:
 - AC1: `format_value(None)` returns «–»; numbers are formatted without units (units live in the tooltip). Tested for 0, 7, 42, 99, 100, `None`.
 - AC2: `font_height(chars, size)` is a pure function, tested for 1, 2, 3 characters at 16 and 32 px.
 - AC3: given an icon is created and destroyed 10 000 times, then `GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS)` is the same before and after (test, also in CI on Windows).
-- AC4: given `--dump-icons`, then BMP files for «7», «42», «100», «–» at 16, 24, 32 px are written to `target/icons/`.
+- AC4: given `cargo run --example dump_icons`, then PNG files for «7», «42», «100», «–» at 16, 24, 32 px, on a dark and a light background, each with a x8 nearest-neighbour copy, are written to `target/icons/`.
 - AC5: icon size comes from `GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem())` and is redrawn on `TaskbarCreated`, `WM_DISPLAYCHANGE`, `WM_SETTINGCHANGE`.
 - AC6: text is drawn with GDI, `ANTIALIASED_QUALITY` (not ClearType), alpha per pixel = brightness, then `CreateIconIndirect`; DC, bitmaps and font are released; the old `HICON` is destroyed only after `NIM_MODIFY` with the new one.
 - AC7: text colour follows `SystemUsesLightTheme` (0 = dark panel, white text; missing value = white), re-read on `WM_SETTINGCHANGE` with `ImmersiveColorSet`. This value is widely used but undocumented.
@@ -251,7 +251,7 @@ Default technical decisions (change only through `docs/questions.md`):
 
 Open questions:
 
-- How to show «100» on an icon: narrow font or as «99». Decided at stage 3 by what is readable at 100% scale (also in `docs/questions.md`).
+- Resolved at stage 4 (2026-11-25): «100» stays condensed on the icon, no clamp to «99»; see `docs/decisions.md`.
 - Timer behaviour after computer sleep: decided at stage 5 and recorded in `docs/decisions.md`.
 
 Risks: GDI object leaks on redraw (leak test, overnight counter); Windows hides new icons in the tray overflow (show a hint on first start on how to pin them); not every BLE device exposes battery (list only devices with the battery service); unsigned exe triggers SmartScreen (documented in README; Store after MVP); `SystemUsesLightTheme` is undocumented (white text if missing).

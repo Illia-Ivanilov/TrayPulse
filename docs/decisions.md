@@ -7,3 +7,19 @@ One line each: date – decision – reason.
 2026-11-24 – `docs/SPEC.md` is in English, UI strings quoted in Russian – project rule: docs in English; the original Russian plan stays in git history.
 2026-11-24 – Stages are numbered 1–9 as in the plan; stage 1 is manual, `/run-stage` starts at 2 – keeps task IDs `S2-T1` aligned with the plan.
 2026-11-24 – Crate, exe, `%APPDATA%`/`%LOCALAPPDATA%` folders, mutex and registry value are named `traypulse` (was `taskmon`) – matches the repository; renamed before any code depended on it.
+2026-11-24 – Russian UI texts are `const` strings in `src/text.rs` (Q1 option a) – no rc compiler step, compile-time checked.
+2026-11-24 – A failed `tray::add` at start is logged, not fatal – `TaskbarCreated` re-adds the icons; a start without an icon is better than no process.
+2026-11-24 – `NO_VALUE` («–») stays in `src/render.rs`, not `text.rs` – `render.rs` is compiled alone into `examples/dump_icons.rs` via `#[path]` and cannot import `crate::text`; a re-export in `text.rs` would be an unused import until stage 4.
+2026-11-24 – `render::center_rows` centres the lit rows vertically after drawing (added in S3-T3 together with the AND-mask fix) – `DrawTextW` centres the line box, so digits and «–» sat off-centre.
+2026-11-24 – Every `WM_SETTINGCHANGE` / `WM_DISPLAYCHANGE` re-reads icon size and colour and redraws only if they changed (Q1 option a) – no unsafe `lparam` string compare for `ImmersiveColorSet`, one cheap registry read.
+2026-11-24 – Icon size uses `GetDpiForSystem` per spec (fixed at sign-in); a scale change may need sign-out to take effect.
+2026-11-24 – `OwnedIcon::stock()` removed – the runtime icon is always drawn.
+2026-11-24 – «100» rendering: keep the current condensed «100» for now, final choice (condensed «100» or clamp to «99») deferred to stage 4 – at 24/32 px it reads well, at 16 px glyphs are 5 px wide, zeros have a grey middle and the «1» hugs the left edge; judge with live values at 100% scale (16 px).
+2026-11-24 – Window procedure takes `State` out of the `thread_local` (`with_state`) instead of holding a `RefCell` borrow across `Shell_NotifyIconW`: a re-entrant message during the Shell call finds no state and is ignored, no borrow panic.
+2026-11-25 – RAM tooltip uses GB = 2^30 bytes (matches Task Manager) with a decimal comma, e.g. «6,3 из 15,9 ГБ».
+2026-11-25 – Tooltip labels are «CPU» and «RAM», the same words as the menu items (Q3).
+2026-11-25 – `NIF_SHOWTIP` is set in `NIM_MODIFY` as well as `NIM_ADD`: learn.microsoft.com NOTIFYICONDATAW does not say the flag carries over from `NIM_ADD`, so the standard tooltip is requested on every call.
+2026-11-25 – The last visible icon cannot be hidden from the menu (Q1 option a) – otherwise no icon, no menu, no way to exit; revisit at stage 5.
+2026-11-25 – Poll interval is `const POLL_INTERVAL_MS = 1000` in `app.rs` until config at stage 8 (Q4 option a) – FR-8 scope, same as the stage 3 drawing constants.
+2026-11-25 – «100» stays condensed on the icon, `format_value` is not clamped to «99» – the user judged live values in the tray at 100% scale and accepted it; closes the stage 3 deferral.
+2026-11-25 – Single digits are drawn larger than two-digit values (`HEIGHT_EIGHTHS_1` vs `HEIGHT_EIGHTHS_N`) – by design, two glyphs need the width; the user saw the difference in the live tray and accepted it.

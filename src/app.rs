@@ -1,0 +1,590 @@
+//! Application state and message classification (pure, testable without a window).
+
+use crate::error::Error;
+use crate::render::{self, OwnedIcon};
+use crate::sources::{cpu, mem};
+use crate::tray::{self, WM_TRAY};
+use crate::{log, text, theme};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SM_CXSMICON, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_SETTINGCHANGE, WM_TIMER,
+};
+
+/// What a window message means for the app.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Event {
+    /// Explorer restarted; every icon must be added again.
+    TaskbarCreated,
+    /// Right click on a tray icon; screen coordinates of the anchor.
+    ShowMenu {
+        x: i32,
+        y: i32,
+    },
+    Command(MenuCommand),
+    /// Display or system setting changed; icon size or theme colour may differ.
+    StyleChanged,
+    /// The poll timer fired: sample CPU and RAM.
+    Tick,
+}
+
+/// Id of the poll timer on the hidden window.
+pub const POLL_TIMER_ID: usize = 1;
+/// Sampling interval (FR-3 AC2, FR-4 AC1); becomes config at stage 8.
+pub const POLL_INTERVAL_MS: u32 = 1000;
+
+/// Items of the context menu; ids are the `WM_COMMAND` identifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuCommand {
+    Exit,
+    ToggleCpu,
+    ToggleRam,
+}
+
+impl MenuCommand {
+    pub const fn id(self) -> u16 {
+        match self {
+            MenuCommand::Exit => 1,
+            MenuCommand::ToggleCpu => 2,
+            MenuCommand::ToggleRam => 3,
+        }
+    }
+
+    pub fn from_id(id: u16) -> Option<MenuCommand> {
+        [
+            MenuCommand::Exit,
+            MenuCommand::ToggleCpu,
+            MenuCommand::ToggleRam,
+        ]
+        .into_iter()
+        .find(|c| c.id() == id)
+    }
+}
+
+/// Maps a window message to an app event; `None` means "not ours".
+pub fn classify(msg: u32, wparam: WPARAM, lparam: LPARAM, taskbar_created: u32) -> Option<Event> {
+    // A registered id is never 0, so an unset id cannot match by accident.
+    if taskbar_created != 0 && msg == taskbar_created {
+        return Some(Event::TaskbarCreated);
+    }
+    match msg {
+        // Version 4: event in LOWORD(lparam); anchor in wparam (x low word, y high word, signed).
+        WM_TRAY if (lparam.0 as u32 & 0xFFFF) == WM_CONTEXTMENU => Some(Event::ShowMenu {
+            x: (wparam.0 & 0xFFFF) as u16 as i16 as i32,
+            y: ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32,
+        }),
+        // Any setting change (incl. ImmersiveColorSet) re-reads the style; see docs/decisions.md.
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => Some(Event::StyleChanged),
+        WM_TIMER if wparam.0 == POLL_TIMER_ID => Some(Event::Tick),
+        WM_COMMAND => MenuCommand::from_id((wparam.0 & 0xFFFF) as u16).map(Event::Command),
+        _ => None,
+    }
+}
+
+/// How icons are drawn: pixel size and text colour (0xRRGGBB).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Style {
+    pub size: i32,
+    pub color: u32,
+}
+
+/// Used when the system reports a non-positive small-icon size.
+const FALLBACK_ICON_SIZE: i32 = 16;
+
+/// Small-icon size at the system DPI (per spec) and the colour for the current theme.
+pub fn current_style() -> Style {
+    // SAFETY: plain queries without arguments or pointers.
+    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
+    Style {
+        size: if size > 0 { size } else { FALLBACK_ICON_SIZE },
+        color: theme::text_color(theme::read_light_theme()),
+    }
+}
+
+/// Calls `apply` with `new` first and drops the old icon only afterwards (FR-2 AC6). An `apply`
+/// error is logged and `new` is kept anyway: `TaskbarCreated` adds it again.
+pub fn replace_icon(
+    slot: &mut OwnedIcon,
+    new: OwnedIcon,
+    apply: impl FnOnce(&OwnedIcon) -> Result<(), Error>,
+) {
+    if let Err(e) = apply(&new) {
+        log::log("ERROR", &e.to_string());
+    }
+    *slot = new; // drops the old icon
+}
+
+fn log_read_error(e: &Error) {
+    log::log("ERROR", &e.to_string());
+}
+
+/// Ok value, or `None` after logging the error if the previous read did not fail already.
+fn note<T>(failed: &mut bool, r: Result<T, Error>, mut log_error: impl FnMut(&Error)) -> Option<T> {
+    match r {
+        Ok(v) => {
+            *failed = false;
+            Some(v)
+        }
+        Err(e) => {
+            if !*failed {
+                log_error(&e);
+            }
+            *failed = true;
+            None
+        }
+    }
+}
+
+/// Which tray icon a value belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metric {
+    Cpu,
+    Ram,
+}
+
+impl Metric {
+    pub const ALL: [Metric; 2] = [Metric::Cpu, Metric::Ram];
+
+    /// `uID` of the tray icon (FR-1.2: one per metric); never 0.
+    pub const fn id(self) -> u32 {
+        self as u32 + 1
+    }
+}
+
+/// One tray icon: what is drawn and shown now.
+pub struct Slot {
+    pub id: u32,
+    pub icon: OwnedIcon,
+    pub text: String,
+    pub tip: String,
+    pub visible: bool,
+}
+
+/// State reachable from the window procedure; `slots` is indexed by `Metric as usize`.
+pub struct State {
+    pub slots: [Slot; 2],
+    pub style: Style,
+    cpu: cpu::Cpu,
+    /// Last read of each source failed; logged only on the ok-to-error transition.
+    cpu_failed: bool,
+    mem_failed: bool,
+}
+
+impl State {
+    pub fn new() -> Result<State, Error> {
+        let style = current_style();
+        let shown = render::format_value(None);
+        let slot = |m: Metric, tip: String| -> Result<Slot, Error> {
+            Ok(Slot {
+                id: m.id(),
+                icon: render::icon(&shown, style.size, style.color)?,
+                text: shown.clone(),
+                tip,
+                visible: true,
+            })
+        };
+        Ok(State {
+            slots: [
+                slot(Metric::Cpu, text::cpu_tip(None))?,
+                slot(Metric::Ram, text::ram_tip(None, 0, 0))?,
+            ],
+            style,
+            cpu: cpu::Cpu::default(),
+            cpu_failed: false,
+            mem_failed: false,
+        })
+    }
+
+    /// Flips the metric's visibility and returns the new value. `None` if refused: the last
+    /// visible icon stays (Q1), otherwise there would be no menu left to exit from.
+    pub fn toggle(&mut self, metric: Metric) -> Option<bool> {
+        let shown = self.slots.iter().filter(|s| s.visible).count();
+        let slot = &mut self.slots[metric as usize];
+        if slot.visible && shown == 1 {
+            return None;
+        }
+        slot.visible = !slot.visible;
+        Some(slot.visible)
+    }
+
+    /// Samples CPU and RAM and updates both icons. A failed read shows «–» and is logged once.
+    pub fn tick(&mut self, hwnd: HWND) {
+        let value = note(&mut self.cpu_failed, cpu::read(), log_read_error)
+            .and_then(|t| self.cpu.sample(t));
+        self.report(hwnd, Metric::Cpu, value, text::cpu_tip(value));
+
+        let mem = note(&mut self.mem_failed, mem::read(), log_read_error);
+        let tip = text::ram_tip(
+            mem.map(|m| m.load),
+            mem.map_or(0, |m| mem::tenths_of_gb(m.used())),
+            mem.map_or(0, |m| mem::tenths_of_gb(m.total)),
+        );
+        self.report(hwnd, Metric::Ram, mem.map(|m| m.load), tip);
+    }
+
+    fn report(&mut self, hwnd: HWND, metric: Metric, value: Option<u32>, tip: String) {
+        if let Err(e) = self.update(hwnd, metric, render::format_value(value), tip) {
+            log::log("ERROR", &e.to_string());
+        }
+    }
+
+    /// Icons for every slot's own text in `style`; all or nothing.
+    fn render_all(&self, style: Style) -> Result<Vec<OwnedIcon>, Error> {
+        (self.slots.iter())
+            .map(|s| Ok(render::icon(&s.text, style.size, style.color)?))
+            .collect()
+    }
+
+    /// Re-reads the style and redraws visible icons in place (`NIM_MODIFY`) only if it changed.
+    pub fn restyle(&mut self, hwnd: HWND) -> Result<(), Error> {
+        self.restyle_to(current_style(), |id, icon, tip| {
+            tray::modify(hwnd, id, icon, tip)
+        })
+    }
+
+    /// Switches to `style`; does nothing (no `apply`, same icons) if it equals the current one.
+    /// `apply` is called for visible slots only.
+    pub fn restyle_to(
+        &mut self,
+        style: Style,
+        mut apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if style == self.style {
+            return Ok(());
+        }
+        let icons = self.render_all(style)?;
+        self.style = style;
+        for (slot, new) in self.slots.iter_mut().zip(icons) {
+            if slot.visible {
+                let id = slot.id;
+                replace_icon(&mut slot.icon, new, |i| apply(id, i, &slot.tip));
+            } else {
+                slot.icon = new;
+            }
+        }
+        Ok(())
+    }
+
+    /// Shows `text` and `tip` on the metric's icon. No redraw if the text is unchanged, no
+    /// `apply` if nothing changed; a hidden slot only stores the values.
+    pub fn update_to(
+        &mut self,
+        metric: Metric,
+        text: String,
+        tip: String,
+        mut apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let style = self.style;
+        let slot = &mut self.slots[metric as usize];
+        if slot.text == text {
+            if slot.tip != tip {
+                slot.tip = tip;
+                // Returned, not logged like in replace_icon: no icon to keep, the next tick retries.
+                if slot.visible {
+                    apply(slot.id, &slot.icon, &slot.tip)?;
+                }
+            }
+            return Ok(());
+        }
+        let new = render::icon(&text, style.size, style.color)?;
+        slot.text = text;
+        slot.tip = tip;
+        if slot.visible {
+            let id = slot.id;
+            replace_icon(&mut slot.icon, new, |i| apply(id, i, &slot.tip));
+        } else {
+            slot.icon = new;
+        }
+        Ok(())
+    }
+
+    pub fn update(
+        &mut self,
+        hwnd: HWND,
+        metric: Metric,
+        text: String,
+        tip: String,
+    ) -> Result<(), Error> {
+        self.update_to(metric, text, tip, |id, icon, tip| {
+            tray::modify(hwnd, id, icon, tip)
+        })
+    }
+
+    /// Explorer restarted: redraw with the current style and add every visible icon again. A
+    /// failed redraw keeps the old icons and style; each failed add is logged on its own.
+    pub fn readd(&mut self, hwnd: HWND) {
+        let style = current_style();
+        match self.render_all(style) {
+            Ok(icons) => {
+                self.style = style;
+                for (slot, icon) in self.slots.iter_mut().zip(icons) {
+                    slot.icon = icon;
+                }
+            }
+            Err(e) => log::log("ERROR", &e.to_string()),
+        }
+        for slot in self.slots.iter().filter(|s| s.visible) {
+            if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
+                log::log("ERROR", &e.to_string());
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::WM_PAINT;
+
+    #[test]
+    fn fr_1_2_taskbar_created_message_maps_to_readd() {
+        assert_eq!(
+            classify(0xC123, WPARAM(0), LPARAM(0), 0xC123),
+            Some(Event::TaskbarCreated)
+        );
+    }
+
+    #[test]
+    fn fr_1_3_menu_command_from_id() {
+        assert_eq!(
+            MenuCommand::from_id(MenuCommand::Exit.id()),
+            Some(MenuCommand::Exit)
+        );
+        assert_eq!(MenuCommand::from_id(999), None);
+    }
+
+    #[test]
+    fn fr_1_3_context_menu_callback_maps_to_show_menu() {
+        // x = 100, y = -5 (negative on a monitor left of the primary), icon id 1 in HIWORD(lparam).
+        let wparam = WPARAM(100 | (((-5i16) as u16 as usize) << 16));
+        let lparam = LPARAM((1 << 16) | WM_CONTEXTMENU as isize);
+        assert_eq!(
+            classify(WM_TRAY, wparam, lparam, 0xC123),
+            Some(Event::ShowMenu { x: 100, y: -5 })
+        );
+        // Other tray events (e.g. mouse move) are ignored.
+        assert_eq!(classify(WM_TRAY, wparam, LPARAM(0x200), 0xC123), None);
+    }
+
+    #[test]
+    fn fr_1_3_wm_command_maps_to_exit() {
+        let wparam = WPARAM(MenuCommand::Exit.id() as usize);
+        assert_eq!(
+            classify(WM_COMMAND, wparam, LPARAM(0), 0xC123),
+            Some(Event::Command(MenuCommand::Exit))
+        );
+        assert_eq!(classify(WM_COMMAND, WPARAM(999), LPARAM(0), 0xC123), None);
+    }
+
+    #[test]
+    fn fr_2_ac5_display_and_setting_change_map_to_style_changed() {
+        for msg in [WM_DISPLAYCHANGE, WM_SETTINGCHANGE] {
+            assert_eq!(
+                classify(msg, WPARAM(0), LPARAM(0), 0xC123),
+                Some(Event::StyleChanged)
+            );
+        }
+    }
+
+    #[test]
+    fn fr_2_ac6_old_icon_destroyed_after_modify() {
+        use windows::Win32::Graphics::Gdi::DeleteObject;
+        use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+        let _g = render::gdi_lock();
+        let valid = |h| {
+            let mut info = ICONINFO::default();
+            // SAFETY: GetIconInfo validates the handle; returned bitmaps are freed right here.
+            let ok = unsafe { GetIconInfo(h, &mut info) }.is_ok();
+            if ok {
+                // SAFETY: bitmaps from GetIconInfo belong to the caller.
+                unsafe {
+                    let _ = DeleteObject(info.hbmMask.into());
+                    let _ = DeleteObject(info.hbmColor.into());
+                }
+            }
+            ok
+        };
+        let mut slot = render::icon("1", 16, 0xFF_FFFF).expect("icon");
+        let old = slot.handle();
+        let new = render::icon("2", 16, 0xFF_FFFF).expect("icon");
+        let new_raw = new.handle();
+        replace_icon(&mut slot, new, |n| {
+            assert_eq!(n.handle(), new_raw);
+            assert!(valid(old), "old icon must still exist during modify");
+            Ok(())
+        });
+        assert!(!valid(old));
+        assert!(valid(slot.handle()));
+    }
+
+    #[test]
+    fn fr_2_ac5_restyle_only_when_style_differs() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        let before: Vec<_> = state.slots.iter().map(|s| s.icon.handle()).collect();
+        let same = state.style;
+        let mut calls = 0;
+        state
+            .restyle_to(same, |_, _, _| {
+                calls += 1;
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(calls, 0);
+        for (slot, b) in state.slots.iter().zip(&before) {
+            assert_eq!(slot.icon.handle(), *b);
+        }
+        let other = Style {
+            color: same.color ^ 0xFF_FFFF,
+            ..same
+        };
+        state
+            .restyle_to(other, |_, _, _| {
+                calls += 1;
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(calls, 2); // one per visible slot
+        assert_eq!(state.style, other);
+        for (slot, b) in state.slots.iter().zip(&before) {
+            assert_ne!(slot.icon.handle(), *b);
+        }
+    }
+
+    #[test]
+    fn fr_4_ac3_redraw_count_equals_value_changes() {
+        let _g = render::gdi_lock();
+        for metric in Metric::ALL {
+            let mut state = State::new().expect("state");
+            let (mut redraws, mut applies) = (0, 0);
+            for v in [None, Some(5), Some(5), Some(7), Some(7), None, Some(7)] {
+                let tip = match metric {
+                    Metric::Cpu => text::cpu_tip(v),
+                    Metric::Ram => text::ram_tip(v, 0, 0),
+                };
+                let before = state.slots[metric as usize].icon.handle();
+                state
+                    .update_to(metric, render::format_value(v), tip, |_, _, _| {
+                        applies += 1;
+                        Ok(())
+                    })
+                    .expect("update");
+                if state.slots[metric as usize].icon.handle() != before {
+                    redraws += 1;
+                }
+            }
+            assert_eq!((redraws, applies), (4, 4));
+        }
+    }
+
+    #[test]
+    fn fr_3_ac2_tip_only_change_does_not_redraw() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        let before = state.slots[Metric::Cpu as usize].icon.handle();
+        let mut applies = 0;
+        let same_text = state.slots[Metric::Cpu as usize].text.clone();
+        state
+            .update_to(Metric::Cpu, same_text, "other".into(), |_, _, tip| {
+                assert_eq!(tip, "other");
+                applies += 1;
+                Ok(())
+            })
+            .expect("update");
+        assert_eq!(applies, 1);
+        assert_eq!(state.slots[Metric::Cpu as usize].icon.handle(), before);
+    }
+
+    #[test]
+    fn fr_3_ac2_timer_message_maps_to_tick() {
+        assert_eq!(
+            classify(WM_TIMER, WPARAM(POLL_TIMER_ID), LPARAM(0), 0xC123),
+            Some(Event::Tick)
+        );
+        assert_eq!(
+            classify(WM_TIMER, WPARAM(POLL_TIMER_ID + 1), LPARAM(0), 0xC123),
+            None
+        );
+    }
+
+    #[test]
+    fn fr_3_ac2_poll_interval_is_one_second() {
+        assert_eq!(POLL_INTERVAL_MS, 1000);
+    }
+
+    #[test]
+    fn fr_3_ac2_note_logs_only_on_transition() {
+        let mut failed = false;
+        let mut logged = 0;
+        let mut run = |failed: &mut bool, ok: bool| {
+            let r = if ok {
+                Ok(1)
+            } else {
+                Err(Error::Windows(windows::core::Error::empty()))
+            };
+            note(failed, r, |_| logged += 1)
+        };
+        assert_eq!(run(&mut failed, true), Some(1));
+        assert_eq!(run(&mut failed, false), None);
+        assert_eq!(run(&mut failed, false), None);
+        assert!(failed);
+        assert_eq!(run(&mut failed, true), Some(1));
+        assert!(!failed);
+        assert_eq!(run(&mut failed, false), None);
+        assert_eq!(logged, 2);
+    }
+
+    #[test]
+    fn fr_4_menu_commands_round_trip() {
+        let all = [
+            MenuCommand::Exit,
+            MenuCommand::ToggleCpu,
+            MenuCommand::ToggleRam,
+        ];
+        for c in all {
+            assert_eq!(MenuCommand::from_id(c.id()), Some(c));
+            assert_eq!(
+                classify(WM_COMMAND, WPARAM(c.id() as usize), LPARAM(0), 0xC123),
+                Some(Event::Command(c))
+            );
+        }
+        assert!(
+            all.iter()
+                .all(|a| all.iter().filter(|b| a.id() == b.id()).count() == 1)
+        );
+    }
+
+    #[test]
+    fn fr_4_toggle_visibility() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        assert_eq!(state.toggle(Metric::Cpu), Some(false));
+        assert_eq!(state.toggle(Metric::Ram), None);
+        assert!(state.slots[Metric::Ram as usize].visible);
+        assert_eq!(state.toggle(Metric::Cpu), Some(true));
+    }
+
+    #[test]
+    fn fr_4_hidden_slot_updates_without_apply() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        assert_eq!(state.toggle(Metric::Cpu), Some(false));
+        state
+            .update_to(Metric::Cpu, "42".into(), "tip".into(), |_, _, _| {
+                panic!("apply on a hidden slot")
+            })
+            .expect("update");
+        assert_eq!(state.slots[Metric::Cpu as usize].text, "42");
+    }
+
+    #[test]
+    fn fr_1_2_metric_ids_are_distinct() {
+        assert_ne!(Metric::Cpu.id(), Metric::Ram.id());
+        assert!(Metric::ALL.iter().all(|m| m.id() != 0));
+    }
+
+    #[test]
+    fn fr_1_2_unrelated_message_is_ignored() {
+        assert_eq!(classify(WM_PAINT, WPARAM(0), LPARAM(0), 0xC123), None);
+        assert_eq!(classify(0, WPARAM(0), LPARAM(0), 0), None);
+    }
+}
