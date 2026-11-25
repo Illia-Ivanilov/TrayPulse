@@ -20,3 +20,5 @@ One line each: date – decision – reason.
 2026-11-25 – `NIF_SHOWTIP` is set in `NIM_MODIFY` as well as `NIM_ADD`: learn.microsoft.com NOTIFYICONDATAW does not say the flag carries over from `NIM_ADD`, so the standard tooltip is requested on every call.
 2026-11-25 – The last visible icon cannot be hidden from the menu (Q1 option a) – otherwise no icon, no menu, no way to exit; revisit at stage 5.
 2026-11-25 – Poll interval is `const POLL_INTERVAL_MS = 1000` in `app.rs` until config at stage 8 (Q4 option a) – FR-8 scope, same as the stage 3 drawing constants.
+2026-11-25 – «100» stays condensed on the icon, `format_value` is not clamped to «99» – the user judged live values in the tray at 100% scale and accepted it; closes the stage 3 deferral.
+2026-11-25 – Single digits are drawn larger than two-digit values (`HEIGHT_EIGHTHS_1` vs `HEIGHT_EIGHTHS_N`) – by design, two glyphs need the width; the user saw the difference in the live tray and accepted it.
