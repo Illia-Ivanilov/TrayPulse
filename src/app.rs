@@ -295,7 +295,6 @@ impl State {
         );
         self.report(hwnd, Metric::Ram, mem.map(|m| m.load), tip);
 
-        // `finished` is used by the end notification (S5-T6).
         self.refresh_timer(hwnd);
     }
 
@@ -314,11 +313,31 @@ impl State {
         self.timer.toggle(now);
     }
 
-    /// `timer_to` now, applied to the real tray icon.
-    pub fn refresh_timer(&mut self, hwnd: HWND) -> bool {
-        self.timer_to(Instant::now(), |id, icon, tip| {
+    /// `timer_to` now, applied to the real tray icon; notifies once when a countdown ends. A
+    /// failed notification is logged, not retried.
+    pub fn refresh_timer(&mut self, hwnd: HWND) {
+        let finished = self.timer_to(Instant::now(), |id, icon, tip| {
             tray::modify(hwnd, id, icon, tip)
-        })
+        });
+        if finished
+            && let Err(e) = tray::notify(
+                hwnd,
+                Metric::Timer.id(),
+                text::NOTIFY_TITLE,
+                &self.finished_body(),
+            )
+        {
+            log::log("ERROR", &e.to_string());
+        }
+    }
+
+    /// Notification text for the countdown that just ended.
+    fn finished_body(&self) -> String {
+        let minutes = match self.timer.mode() {
+            Mode::Countdown(d) => d.as_secs() / 60,
+            Mode::Stopwatch => 0,
+        };
+        text::notify_body(u32::try_from(minutes).unwrap_or(u32::MAX))
     }
 
     /// Starts or pauses the timer (the field stays private to this module).
@@ -814,6 +833,22 @@ mod tests {
         assert_eq!(redraws, 62); // 2, then 60 ... 1, then 0
         assert_eq!(applies, 121); // the tip changes every second until the end
         assert_eq!(finished, 1);
+    }
+
+    #[test]
+    fn fr_5_ac5_notification_once() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        let t0 = Instant::now();
+        state.timer_command(MenuCommand::Countdown(0), t0);
+        let mut notified = 0;
+        for n in [300, 301, 400] {
+            if state.timer_to(t0 + Duration::from_secs(n), |_, _, _| Ok(())) {
+                notified += 1;
+                assert_eq!(state.finished_body(), "Таймер на 5 мин завершён");
+            }
+        }
+        assert_eq!(notified, 1);
     }
 
     #[test]

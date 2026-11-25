@@ -16,6 +16,14 @@ pub fn timer_item(minutes: u32) -> String {
     format!("Таймер {minutes} мин")
 }
 
+/// Title of the end-of-countdown notification.
+pub const NOTIFY_TITLE: &str = "Таймер";
+
+/// Body of the end-of-countdown notification.
+pub fn notify_body(minutes: u32) -> String {
+    format!("Таймер на {minutes} мин завершён")
+}
+
 /// Tooltip of the CPU icon; `None` means no value yet.
 pub fn cpu_tip(v: Option<u32>) -> String {
     match v {
@@ -67,6 +75,13 @@ mod tests {
             crate::sources::timer::clock(std::time::Duration::from_secs(u64::MAX / 2), false);
         let tip = timer_tip(true, true, &longest);
         assert!(tip.encode_utf16().count() <= 127);
+    }
+
+    #[test]
+    fn fr_5_ac5_notify_texts_fit() {
+        assert!(NOTIFY_TITLE.encode_utf16().count() <= 63);
+        assert!(notify_body(u32::MAX).encode_utf16().count() <= 255);
+        assert_eq!(notify_body(25), "Таймер на 25 мин завершён");
     }
 
     #[test]

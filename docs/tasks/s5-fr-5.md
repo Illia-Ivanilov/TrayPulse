@@ -115,7 +115,7 @@ After MR 1 the tray shows a third icon «0» (stopwatch, stopped) with the toolt
 - **Depends on**: S5-T4.
 - **Check by hand**: menu shows the groups with separators; «Таймер 5 мин» starts a 5 min countdown at «5»; «Секундомер» starts from «0»; «Сброс» stops and shows the start value; the menu still closes on a click outside.
 
-### S5-T6 – Notification at the end (`NIF_INFO`)
+### S5-T6 – Notification at the end (`NIF_INFO`) – DONE
 - **Files**: `src/tray.rs`, `src/app.rs`, `src/text.rs`.
 - **What**:
   - `tray::copy_tip` becomes `copy_wide::<N>(s) -> [u16; N]` (truncate to `N − 1`, NUL-terminated); `szTip` uses `N = 128` as before.
