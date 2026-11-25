@@ -232,20 +232,18 @@ impl State {
         self.report(hwnd, Metric::Ram, mem.map(|m| m.load), tip);
 
         // `finished` is used by the end notification (S5-T6).
-        if let Err(e) = self.timer_to(Instant::now(), |id, icon, tip| {
+        self.timer_to(Instant::now(), |id, icon, tip| {
             tray::modify(hwnd, id, icon, tip)
-        }) {
-            log::log("ERROR", &e.to_string());
-        }
+        });
     }
 
     /// Polls the timer and shows its value on the third icon. Returns `true` once when a
-    /// countdown has just finished.
+    /// countdown has just finished, even if showing the value failed (that error is logged).
     pub fn timer_to(
         &mut self,
         now: Instant,
         apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
-    ) -> Result<bool, Error> {
+    ) -> bool {
         let finished = self.timer.poll(now);
         let text = render::format_value(Some(timer::icon_value(&self.timer, now)));
         let (stopwatch, shown) = match self.timer.mode() {
@@ -256,8 +254,10 @@ impl State {
             ),
         };
         let tip = text::timer_tip(stopwatch, self.timer.is_paused(), &shown);
-        self.update_to(Metric::Timer, text, tip, apply)?;
-        Ok(finished)
+        if let Err(e) = self.update_to(Metric::Timer, text, tip, apply) {
+            log::log("ERROR", &e.to_string());
+        }
+        finished
     }
 
     fn report(&mut self, hwnd: HWND, metric: Metric, value: Option<u32>, tip: String) {
@@ -631,11 +631,9 @@ mod tests {
         let before = state.slots[Metric::Timer as usize].icon.handle();
         let t0 = Instant::now();
         for n in 0..120 {
-            let finished = state
-                .timer_to(t0 + Duration::from_secs(n), |_, _, _| {
-                    panic!("apply for a stopped timer")
-                })
-                .expect("timer");
+            let finished = state.timer_to(t0 + Duration::from_secs(n), |_, _, _| {
+                panic!("apply for a stopped timer")
+            });
             assert!(!finished);
         }
         assert_eq!(state.slots[Metric::Timer as usize].icon.handle(), before);
@@ -659,14 +657,10 @@ mod tests {
                 last = v;
             }
             let before = state.slots[Metric::Timer as usize].icon.handle();
-            finished += u32::from(
-                state
-                    .timer_to(now, |_, _, _| {
-                        applies += 1;
-                        Ok(())
-                    })
-                    .expect("timer"),
-            );
+            finished += u32::from(state.timer_to(now, |_, _, _| {
+                applies += 1;
+                Ok(())
+            }));
             if state.slots[Metric::Timer as usize].icon.handle() != before {
                 redraws += 1;
             }
@@ -675,6 +669,20 @@ mod tests {
         assert_eq!(redraws, 62); // 2, then 60 ... 1, then 0
         assert_eq!(applies, 121); // the tip changes every second until the end
         assert_eq!(finished, 1);
+    }
+
+    #[test]
+    fn fr_5_ac2_finished_reported_when_apply_fails() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        let t0 = Instant::now();
+        // Zero length: the icon text stays «0», only the tip changes, so the apply error is returned.
+        state.timer = Timer::new(Mode::Countdown(Duration::ZERO));
+        state.timer.toggle(t0);
+        let fail =
+            |_: u32, _: &OwnedIcon, _: &str| Err(Error::Windows(windows::core::Error::empty()));
+        assert!(state.timer_to(t0, fail));
+        assert!(!state.timer_to(t0 + Duration::from_secs(1), fail));
     }
 
     #[test]

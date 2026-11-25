@@ -140,7 +140,7 @@ unsafe extern "system" fn wnd_proc(
                     let slot = &mut s.slots[metric as usize];
                     if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
                         log::log("ERROR", &e.to_string());
-                        // Stay hidden, so the other icon cannot be hidden into an empty tray.
+                        // Stay hidden, so the remaining icons cannot be hidden into an empty tray.
                         slot.visible = false;
                     }
                 }

@@ -128,6 +128,10 @@ pub fn clock(d: Duration, round_up: bool) -> String {
 mod tests {
     use super::*;
 
+    fn s(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
     }
@@ -169,10 +173,6 @@ mod tests {
         assert_eq!(sw(ms(59_900)), 59);
         assert_eq!(sw(s(60)), 1);
         assert_eq!(sw(s(1000 * 3600)), 999);
-    }
-
-    fn s(n: u64) -> Duration {
-        Duration::from_secs(n)
     }
 
     #[test]

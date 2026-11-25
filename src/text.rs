@@ -47,6 +47,7 @@ pub fn timer_tip(stopwatch: bool, paused: bool, clock: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sources::mem::tenths_of_gb;
 
     #[test]
     fn fr_5_ac3_timer_tip_fits_sz_tip() {
@@ -58,7 +59,6 @@ mod tests {
         let tip = timer_tip(true, true, &longest);
         assert!(tip.encode_utf16().count() <= 127);
     }
-    use crate::sources::mem::tenths_of_gb;
 
     #[test]
     fn fr_3_cpu_tip_format() {
