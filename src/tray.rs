@@ -5,12 +5,13 @@ use crate::render::OwnedIcon;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
-    NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_CHECKED, MF_STRING, PostMessageW,
-    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_CHECKED, MF_SEPARATOR, MF_STRING,
+    PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
+    WM_NULL,
 };
 use windows::core::PCWSTR;
 
@@ -21,11 +22,16 @@ pub const WM_TRAY: u32 = WM_APP + 1;
 pub struct OwnedMenu(HMENU);
 
 impl OwnedMenu {
-    /// Popup menu with one text item per `(command id, text, checked)`.
+    /// Popup menu with one text item per `(command id, text, checked)`; id 0 is a separator.
     pub fn new(items: &[(u16, &str, bool)]) -> Result<OwnedMenu, Error> {
         // SAFETY: creates a fresh menu; owned by the wrapper from here on.
         let menu = OwnedMenu(unsafe { CreatePopupMenu()? });
         for (id, text, checked) in items {
+            if *id == 0 {
+                // SAFETY: valid menu; a separator ignores id and text.
+                unsafe { AppendMenuW(menu.0, MF_SEPARATOR, 0, PCWSTR::null())? };
+                continue;
+            }
             let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
             // SAFETY: valid menu; `wide` is NUL-terminated and the menu copies it.
             let flags = if *checked {
@@ -67,10 +73,10 @@ pub fn show_menu(hwnd: HWND, menu: &OwnedMenu, x: i32, y: i32) {
     }
 }
 
-/// Copies `s` into a `szTip` buffer: truncated to 127 UTF-16 units, always NUL-terminated.
-pub fn copy_tip(s: &str) -> [u16; 128] {
-    let mut buf = [0u16; 128];
-    for (dst, src) in buf.iter_mut().take(127).zip(s.encode_utf16()) {
+/// Copies `s` into a fixed UTF-16 buffer: truncated to `N - 1` units, always NUL-terminated.
+pub fn copy_wide<const N: usize>(s: &str) -> [u16; N] {
+    let mut buf = [0u16; N];
+    for (dst, src) in buf.iter_mut().take(N - 1).zip(s.encode_utf16()) {
         *dst = src;
     }
     buf
@@ -91,7 +97,7 @@ pub fn add(hwnd: HWND, id: u32, icon: &OwnedIcon, tip: &str) -> Result<(), Error
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     nid.uCallbackMessage = WM_TRAY;
     nid.hIcon = icon.handle();
-    nid.szTip = copy_tip(tip);
+    nid.szTip = copy_wide::<128>(tip);
     // SAFETY: `nid` is fully initialised with the right cbSize and outlives the calls.
     unsafe {
         Shell_NotifyIconW(NIM_ADD, &nid).ok()?;
@@ -111,7 +117,19 @@ pub fn modify(hwnd: HWND, id: u32, icon: &OwnedIcon, tip: &str) -> Result<(), Er
     let mut nid = data(hwnd, id);
     nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     nid.hIcon = icon.handle();
-    nid.szTip = copy_tip(tip);
+    nid.szTip = copy_wide::<128>(tip);
+    // SAFETY: `nid` is initialised with the right cbSize and outlives the call.
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid).ok()? };
+    Ok(())
+}
+
+/// Balloon / toast notification on an existing icon; picture and tooltip stay as they are.
+pub fn notify(hwnd: HWND, id: u32, title: &str, body: &str) -> Result<(), Error> {
+    let mut nid = data(hwnd, id);
+    nid.uFlags = NIF_INFO | NIF_SHOWTIP;
+    nid.dwInfoFlags = NIIF_INFO;
+    nid.szInfoTitle = copy_wide::<64>(title);
+    nid.szInfo = copy_wide::<256>(body);
     // SAFETY: `nid` is initialised with the right cbSize and outlives the call.
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid).ok()? };
     Ok(())
@@ -144,11 +162,37 @@ mod tests {
 
     #[test]
     fn fr_1_2_tip_fits_sz_tip() {
-        let short = copy_tip("ab");
+        let short = copy_wide::<128>("ab");
         assert_eq!(&short[..3], &[b'a' as u16, b'b' as u16, 0]);
-        let long = copy_tip(&"x".repeat(500));
+        let long = copy_wide::<128>(&"x".repeat(500));
         assert_eq!(long[126], b'x' as u16);
         assert_eq!(long[127], 0);
+    }
+
+    #[test]
+    fn fr_5_menu_separator() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMenuItemCount, GetMenuState, MF_BYPOSITION,
+        };
+        let menu = OwnedMenu::new(&[(1, "x", false), (0, "", false)]).expect("menu");
+        // SAFETY: valid menu handle; both calls only read.
+        unsafe {
+            assert_eq!(GetMenuItemCount(Some(menu.0)), 2);
+            assert_ne!(GetMenuState(menu.0, 1, MF_BYPOSITION) & MF_SEPARATOR.0, 0);
+        }
+    }
+
+    #[test]
+    fn fr_5_ac5_copy_wide_truncates() {
+        fn check<const N: usize>() {
+            let short = copy_wide::<N>("ab");
+            assert_eq!(&short[..3], &[b'a' as u16, b'b' as u16, 0]);
+            let long = copy_wide::<N>(&"x".repeat(500));
+            assert_eq!(long[N - 2], b'x' as u16);
+            assert_eq!(long[N - 1], 0);
+        }
+        check::<64>();
+        check::<256>();
     }
 
     #[test]

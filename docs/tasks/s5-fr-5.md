@@ -82,7 +82,7 @@ After MR 1 the tray shows a third icon «0» (stopwatch, stopped) with the toolt
 - **Depends on**: S5-T2. MR 1 ends here.
 - **Check by hand**: the third icon appears and survives an Explorer restart; «Выход» removes all three; CPU and RAM can both be hidden, the timer icon stays.
 
-### S5-T4 – Left click on the timer icon starts and pauses
+### S5-T4 – Left click on the timer icon starts and pauses – DONE
 - **Files**: `src/app.rs`, `src/main.rs`.
 - **What**:
   - `classify`: `WM_TRAY` with `LOWORD(lparam)` = `NIN_SELECT` or `NIN_KEYSELECT` and `HIWORD(lparam)` = `Metric::Timer.id()` → `Event::TimerToggle`; a click on CPU or RAM → `None`.
@@ -96,7 +96,7 @@ After MR 1 the tray shows a third icon «0» (stopwatch, stopped) with the toolt
 - **Depends on**: S5-T3 (MR 2 starts here).
 - **Check by hand**: one left click starts, the next pauses (tooltip shows « (пауза)»); keyboard (Win+B, arrows, Enter on the timer icon) does the same; left click on CPU/RAM does nothing.
 
-### S5-T5 – Menu: stopwatch, timer for N minutes, reset
+### S5-T5 – Menu: stopwatch, timer for N minutes, reset – DONE
 - **Files**: `src/app.rs`, `src/main.rs`, `src/tray.rs`, `src/text.rs`, `docs/decisions.md`.
 - **What**:
   - `pub const TIMER_MINUTES: [u32; 6] = [5, 10, 15, 25, 45, 60];` in `app.rs` (config at stage 8, Q3; record in `docs/decisions.md` like `POLL_INTERVAL_MS`).
@@ -115,7 +115,7 @@ After MR 1 the tray shows a third icon «0» (stopwatch, stopped) with the toolt
 - **Depends on**: S5-T4.
 - **Check by hand**: menu shows the groups with separators; «Таймер 5 мин» starts a 5 min countdown at «5»; «Секундомер» starts from «0»; «Сброс» stops and shows the start value; the menu still closes on a click outside.
 
-### S5-T6 – Notification at the end (`NIF_INFO`)
+### S5-T6 – Notification at the end (`NIF_INFO`) – DONE
 - **Files**: `src/tray.rs`, `src/app.rs`, `src/text.rs`.
 - **What**:
   - `tray::copy_tip` becomes `copy_wide::<N>(s) -> [u16; N]` (truncate to `N − 1`, NUL-terminated); `szTip` uses `N = 128` as before.
@@ -131,7 +131,7 @@ After MR 1 the tray shows a third icon «0» (stopwatch, stopped) with the toolt
 - **Depends on**: S5-T5.
 - **Check by hand**: a 5 min timer shows one balloon «Таймер / Таймер на 5 мин завершён»; with Do Not Disturb on, note whether it appears in the notification centre.
 
-### S5-T7 – Exact end: one-shot timer for the countdown end
+### S5-T7 – Exact end: one-shot timer for the countdown end – DONE
 - **Files**: `src/app.rs`, `src/main.rs`, `src/sources/timer.rs` (if a helper is needed).
 - **What** (Q4 default b):
   - `const END_TIMER_ID: usize = 2;` `classify` maps `WM_TIMER` with it to `Event::Tick` as well.
@@ -166,6 +166,8 @@ After MR 1 the tray shows a third icon «0» (stopwatch, stopped) with the toolt
 - [ ] FR-5 AC7: sleep behaviour observed and written to `docs/decisions.md`.
 - [ ] CPU and RAM can both be hidden; the timer icon always stays.
 - [ ] Theme switch recolours all three icons without restart.
+- [ ] Enter and Space each toggle the timer once (Enter may double-fire under NOTIFYICON_VERSION_4).
+- [ ] Hover the timer icon after the balloon: the tooltip still shows.
 - [ ] Task Manager details after 15 minutes with a running stopwatch: Private Bytes ≤ 10 MB, GDI objects flat, idle CPU < 0.5 %.
 
 ## Acceptance coverage

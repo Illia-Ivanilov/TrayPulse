@@ -12,14 +12,15 @@ mod tray;
 use app::{Event, MenuCommand, Metric, State};
 use error::Error;
 use std::cell::{Cell, RefCell};
+use std::time::Instant;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetTimer,
-    WINDOW_EX_STYLE, WM_DESTROY, WNDCLASSW, WS_OVERLAPPED,
+    KillTimer, MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SetTimer, WINDOW_EX_STYLE, WM_DESTROY, WNDCLASSW, WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
 
@@ -72,6 +73,22 @@ fn with_state(f: impl FnOnce(&mut State)) -> bool {
     true
 }
 
+/// Sets the one-shot timer for the exact end of a running countdown (the same id replaces a
+/// pending one) and kills it when nothing is running, so pause/reset leave no stale timer. A
+/// `SetTimer` failure only means the end is noticed by the 1 s tick instead.
+fn arm_end_timer(s: &State, hwnd: HWND) {
+    match s.end_delay(Instant::now()) {
+        Some(ms) => {
+            // SAFETY: our own window on this thread, no callback (WM_TIMER).
+            if unsafe { SetTimer(Some(hwnd), app::END_TIMER_ID, ms, None) } == 0 {
+                log::log("ERROR", &windows::core::Error::from_thread().to_string());
+            }
+        }
+        // SAFETY: our own window and timer id; failing when no such timer exists is fine.
+        None => _ = unsafe { KillTimer(Some(hwnd), app::END_TIMER_ID) },
+    }
+}
+
 unsafe extern "system" fn wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -98,7 +115,24 @@ unsafe extern "system" fn wnd_proc(
             return LRESULT(0);
         }
         Some(Event::Tick) => {
-            with_state(|s| s.tick(hwnd));
+            if wparam.0 == app::END_TIMER_ID {
+                // Timer only, no CPU/RAM sample. The message may come a few ms before the end:
+                // re-arm while a countdown still runs. If the state is taken, the 1 s poll covers it.
+                with_state(|s| {
+                    s.refresh_timer(hwnd);
+                    arm_end_timer(s, hwnd);
+                });
+            } else {
+                with_state(|s| s.tick(hwnd));
+            }
+            return LRESULT(0);
+        }
+        Some(Event::TimerToggle) => {
+            with_state(|s| {
+                s.toggle_timer(Instant::now());
+                s.refresh_timer(hwnd);
+                arm_end_timer(s, hwnd);
+            });
             return LRESULT(0);
         }
         Some(Event::ShowMenu { x, y }) => {
@@ -109,20 +143,8 @@ unsafe extern "system" fn wnd_proc(
             }) else {
                 return LRESULT(0);
             };
-            let shown = |m: Metric| vis[m as usize];
-            let items = [
-                (
-                    MenuCommand::ToggleCpu.id(),
-                    text::MENU_CPU,
-                    shown(Metric::Cpu),
-                ),
-                (
-                    MenuCommand::ToggleRam.id(),
-                    text::MENU_RAM,
-                    shown(Metric::Ram),
-                ),
-                (MenuCommand::Exit.id(), text::MENU_EXIT, false),
-            ];
+            let items = app::menu_items(vis);
+            let items: Vec<_> = items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
             match tray::OwnedMenu::new(&items) {
                 Ok(menu) => tray::show_menu(hwnd, &menu, x, y),
                 Err(e) => log::log("ERROR", &e.to_string()),
@@ -146,6 +168,16 @@ unsafe extern "system" fn wnd_proc(
                 }
                 Some(false) => tray::delete(hwnd, s.slots[metric as usize].id),
                 None => {}
+            });
+            return LRESULT(0);
+        }
+        Some(Event::Command(
+            c @ (MenuCommand::Stopwatch | MenuCommand::Reset | MenuCommand::Countdown(_)),
+        )) => {
+            with_state(|s| {
+                s.timer_command(c, Instant::now());
+                s.refresh_timer(hwnd);
+                arm_end_timer(s, hwnd);
             });
             return LRESULT(0);
         }
