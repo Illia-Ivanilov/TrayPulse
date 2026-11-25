@@ -11,15 +11,15 @@ mod tray;
 
 use app::{Event, MenuCommand, Metric, State};
 use error::Error;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    MSG, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetTimer, WINDOW_EX_STYLE,
-    WM_DESTROY, WNDCLASSW, WS_OVERLAPPED,
+    MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetTimer,
+    WINDOW_EX_STYLE, WM_DESTROY, WNDCLASSW, WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
 
@@ -28,6 +28,9 @@ const SINGLE_INSTANCE_NAME: &str = r"Local\taskmon-single-instance";
 thread_local! {
     /// Set once before the message loop; the window procedure runs on this thread only.
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    /// Registered `TaskbarCreated` id; kept apart from `STATE` so the message is recognised
+    /// even while the state is taken out.
+    static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Holds the named mutex; released on drop.
@@ -58,12 +61,15 @@ impl Drop for SingleInstance {
 
 /// Runs `f` on the state taken out of `STATE`, then puts it back. Nothing stays borrowed during
 /// `f`, so a message dispatched while `Shell_NotifyIconW` waits for Explorer re-enters `wnd_proc`
-/// safely: it sees no state and is ignored (the next settings change redraws).
-fn with_state(f: impl FnOnce(&mut State)) {
-    if let Some(mut s) = STATE.take() {
-        f(&mut s);
-        STATE.set(Some(s));
-    }
+/// safely. Returns false (and does not run `f`) when the state is taken; the caller decides
+/// whether to drop the message or repost it.
+fn with_state(f: impl FnOnce(&mut State)) -> bool {
+    let Some(mut s) = STATE.take() else {
+        return false;
+    };
+    f(&mut s);
+    STATE.set(Some(s));
+    true
 }
 
 unsafe extern "system" fn wnd_proc(
@@ -72,13 +78,15 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let event = STATE.with_borrow(|s| {
-        s.as_ref()
-            .and_then(|s| app::classify(msg, wparam, lparam, s.taskbar_created))
-    });
+    let event = app::classify(msg, wparam, lparam, TASKBAR_CREATED.get());
     match event {
         Some(Event::TaskbarCreated) => {
-            with_state(|s| s.readd(hwnd));
+            // Re-entered during a Shell call: repost, or the icons would stay lost after the
+            // Explorer restart. Delivery (send or post) is not documented; reposting is safe for both.
+            if !with_state(|s| s.readd(hwnd)) {
+                // SAFETY: our own window; the message is the one received unchanged.
+                let _ = unsafe { PostMessageW(Some(hwnd), msg, wparam, lparam) };
+            }
             return LRESULT(0);
         }
         Some(Event::StyleChanged) => {
@@ -94,9 +102,14 @@ unsafe extern "system" fn wnd_proc(
             return LRESULT(0);
         }
         Some(Event::ShowMenu { x, y }) => {
-            let shown = |m: Metric| {
-                STATE.with_borrow(|s| s.as_ref().is_none_or(|s| s.slots[m as usize].visible))
+            // No state: re-entered during a Shell call; the user can right-click again.
+            let Some(vis) = STATE.with_borrow(|s| {
+                s.as_ref()
+                    .map(|s| Metric::ALL.map(|m| s.slots[m as usize].visible))
+            }) else {
+                return LRESULT(0);
             };
+            let shown = |m: Metric| vis[m as usize];
             let items = [
                 (
                     MenuCommand::ToggleCpu.id(),
@@ -124,12 +137,14 @@ unsafe extern "system" fn wnd_proc(
             };
             with_state(|s| match s.toggle(metric) {
                 Some(true) => {
-                    let slot = &s.slots[metric as usize];
+                    let slot = &mut s.slots[metric as usize];
                     if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
                         log::log("ERROR", &e.to_string());
+                        // Stay hidden, so the other icon cannot be hidden into an empty tray.
+                        slot.visible = false;
                     }
                 }
-                Some(false) => tray::delete(hwnd, metric.id()),
+                Some(false) => tray::delete(hwnd, s.slots[metric as usize].id),
                 None => {}
             });
             return LRESULT(0);
@@ -194,7 +209,8 @@ fn run() -> Result<(), Error> {
     let hwnd = create_window()?;
     // SAFETY: static NUL-terminated name.
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-    let state = State::new(taskbar_created)?;
+    TASKBAR_CREATED.set(taskbar_created);
+    let state = State::new()?;
     for slot in state.slots.iter().filter(|s| s.visible) {
         // A failed add is not fatal: TaskbarCreated re-adds the icons.
         if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {

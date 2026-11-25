@@ -114,8 +114,12 @@ pub fn replace_icon(
     *slot = new; // drops the old icon
 }
 
+fn log_read_error(e: &Error) {
+    log::log("ERROR", &e.to_string());
+}
+
 /// Ok value, or `None` after logging the error if the previous read did not fail already.
-fn note<T>(failed: &mut bool, r: Result<T, Error>) -> Option<T> {
+fn note<T>(failed: &mut bool, r: Result<T, Error>, mut log_error: impl FnMut(&Error)) -> Option<T> {
     match r {
         Ok(v) => {
             *failed = false;
@@ -123,7 +127,7 @@ fn note<T>(failed: &mut bool, r: Result<T, Error>) -> Option<T> {
         }
         Err(e) => {
             if !*failed {
-                log::log("ERROR", &e.to_string());
+                log_error(&e);
             }
             *failed = true;
             None
@@ -158,7 +162,6 @@ pub struct Slot {
 
 /// State reachable from the window procedure; `slots` is indexed by `Metric as usize`.
 pub struct State {
-    pub taskbar_created: u32,
     pub slots: [Slot; 2],
     pub style: Style,
     cpu: cpu::Cpu,
@@ -168,7 +171,7 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(taskbar_created: u32) -> Result<State, Error> {
+    pub fn new() -> Result<State, Error> {
         let style = current_style();
         let shown = render::format_value(None);
         let slot = |m: Metric, tip: String| -> Result<Slot, Error> {
@@ -181,7 +184,6 @@ impl State {
             })
         };
         Ok(State {
-            taskbar_created,
             slots: [
                 slot(Metric::Cpu, text::cpu_tip(None))?,
                 slot(Metric::Ram, text::ram_tip(None, 0, 0))?,
@@ -207,10 +209,11 @@ impl State {
 
     /// Samples CPU and RAM and updates both icons. A failed read shows «–» and is logged once.
     pub fn tick(&mut self, hwnd: HWND) {
-        let value = note(&mut self.cpu_failed, cpu::read()).and_then(|t| self.cpu.sample(t));
+        let value = note(&mut self.cpu_failed, cpu::read(), log_read_error)
+            .and_then(|t| self.cpu.sample(t));
         self.report(hwnd, Metric::Cpu, value, text::cpu_tip(value));
 
-        let mem = note(&mut self.mem_failed, mem::read());
+        let mem = note(&mut self.mem_failed, mem::read(), log_read_error);
         let tip = text::ram_tip(
             mem.map(|m| m.load),
             mem.map_or(0, |m| mem::tenths_of_gb(m.used())),
@@ -416,7 +419,7 @@ mod tests {
     #[test]
     fn fr_2_ac5_restyle_only_when_style_differs() {
         let _g = render::gdi_lock();
-        let mut state = State::new(0).expect("state");
+        let mut state = State::new().expect("state");
         let before: Vec<_> = state.slots.iter().map(|s| s.icon.handle()).collect();
         let same = state.style;
         let mut calls = 0;
@@ -451,7 +454,7 @@ mod tests {
     fn fr_4_ac3_redraw_count_equals_value_changes() {
         let _g = render::gdi_lock();
         for metric in Metric::ALL {
-            let mut state = State::new(0).expect("state");
+            let mut state = State::new().expect("state");
             let (mut redraws, mut applies) = (0, 0);
             for v in [None, Some(5), Some(5), Some(7), Some(7), None, Some(7)] {
                 let tip = match metric {
@@ -476,7 +479,7 @@ mod tests {
     #[test]
     fn fr_3_ac2_tip_only_change_does_not_redraw() {
         let _g = render::gdi_lock();
-        let mut state = State::new(0).expect("state");
+        let mut state = State::new().expect("state");
         let before = state.slots[Metric::Cpu as usize].icon.handle();
         let mut applies = 0;
         let same_text = state.slots[Metric::Cpu as usize].text.clone();
@@ -511,13 +514,23 @@ mod tests {
     #[test]
     fn fr_3_ac2_note_logs_only_on_transition() {
         let mut failed = false;
-        assert_eq!(note(&mut failed, Ok::<_, Error>(1)), Some(1));
-        assert!(!failed);
-        let err = || Err::<u8, _>(Error::Windows(windows::core::Error::empty()));
-        assert_eq!(note(&mut failed, err()), None);
+        let mut logged = 0;
+        let mut run = |failed: &mut bool, ok: bool| {
+            let r = if ok {
+                Ok(1)
+            } else {
+                Err(Error::Windows(windows::core::Error::empty()))
+            };
+            note(failed, r, |_| logged += 1)
+        };
+        assert_eq!(run(&mut failed, true), Some(1));
+        assert_eq!(run(&mut failed, false), None);
+        assert_eq!(run(&mut failed, false), None);
         assert!(failed);
-        assert_eq!(note(&mut failed, Ok::<_, Error>(2)), Some(2));
+        assert_eq!(run(&mut failed, true), Some(1));
         assert!(!failed);
+        assert_eq!(run(&mut failed, false), None);
+        assert_eq!(logged, 2);
     }
 
     #[test]
@@ -543,7 +556,7 @@ mod tests {
     #[test]
     fn fr_4_toggle_visibility() {
         let _g = render::gdi_lock();
-        let mut state = State::new(0).expect("state");
+        let mut state = State::new().expect("state");
         assert_eq!(state.toggle(Metric::Cpu), Some(false));
         assert_eq!(state.toggle(Metric::Ram), None);
         assert!(state.slots[Metric::Ram as usize].visible);
@@ -553,7 +566,7 @@ mod tests {
     #[test]
     fn fr_4_hidden_slot_updates_without_apply() {
         let _g = render::gdi_lock();
-        let mut state = State::new(0).expect("state");
+        let mut state = State::new().expect("state");
         assert_eq!(state.toggle(Metric::Cpu), Some(false));
         state
             .update_to(Metric::Cpu, "42".into(), "tip".into(), |_, _, _| {
