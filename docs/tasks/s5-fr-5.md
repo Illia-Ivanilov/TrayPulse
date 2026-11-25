@@ -48,7 +48,7 @@ After MR 1 the tray shows a third icon «0» (stopwatch, stopped) with the toolt
 - **Covers**: FR-5 AC1, AC2 (state machine part).
 - **Depends on**: –
 
-### S5-T2 – Icon number and `m:ss` tooltip formats
+### S5-T2 – Icon number and `m:ss` tooltip formats – DONE
 - **Files**: `src/sources/timer.rs`, `src/text.rs`.
 - **What**:
   - Pure `icon_value(&Timer, now) -> u32` in `timer.rs`:

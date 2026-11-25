@@ -92,9 +92,81 @@ impl Timer {
     }
 }
 
+/// Largest number drawn on the icon (three glyphs).
+const ICON_MAX: u64 = 999;
+
+fn whole_secs(d: Duration, round_up: bool) -> u64 {
+    d.as_secs() + u64::from(round_up && d.subsec_nanos() > 0)
+}
+
+/// Number drawn on the icon: seconds in the last minute (countdown) or the
+/// first minute (stopwatch), whole minutes otherwise.
+pub fn icon_value(t: &Timer, now: Instant) -> u32 {
+    let v = match t.remaining(now) {
+        Some(r) => {
+            let s = whole_secs(r, true);
+            if s <= 60 { s } else { s.div_ceil(60) }
+        }
+        None => {
+            let s = whole_secs(t.elapsed(now), false);
+            if s < 60 { s } else { s / 60 }
+        }
+    };
+    v.min(ICON_MAX) as u32
+}
+
+/// `m:ss`, minutes not padded and not wrapped at 60.
+pub fn clock(d: Duration, round_up: bool) -> String {
+    let s = whole_secs(d, round_up);
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn fr_5_ac3_tooltip_formats() {
+        assert_eq!(clock(s(1500), true), "25:00");
+        assert_eq!(clock(ms(59_200), true), "1:00");
+        assert_eq!(clock(s(59), true), "0:59");
+        assert_eq!(clock(ms(300), true), "0:01");
+        assert_eq!(clock(Duration::ZERO, true), "0:00");
+        assert_eq!(clock(ms(59_900), false), "0:59");
+        assert_eq!(clock(s(125 * 60 + 30), false), "125:30");
+    }
+
+    #[test]
+    fn fr_5_ac3_icon_minutes_then_seconds() {
+        let t0 = Instant::now();
+        let cd = |remaining: Duration| {
+            let total = s(2000 * 60);
+            let mut t = Timer::new(Mode::Countdown(total));
+            t.toggle(t0);
+            icon_value(&t, t0 + (total - remaining))
+        };
+        assert_eq!(cd(s(25 * 60)), 25);
+        assert_eq!(cd(s(24 * 60 + 1)), 25);
+        assert_eq!(cd(ms(60_500)), 2);
+        assert_eq!(cd(s(60)), 60);
+        assert_eq!(cd(ms(59_200)), 60);
+        assert_eq!(cd(s(1)), 1);
+        assert_eq!(cd(Duration::ZERO), 0);
+
+        let sw = |elapsed: Duration| {
+            let mut t = Timer::new(Mode::Stopwatch);
+            t.toggle(t0);
+            icon_value(&t, t0 + elapsed)
+        };
+        assert_eq!(sw(Duration::ZERO), 0);
+        assert_eq!(sw(ms(59_900)), 59);
+        assert_eq!(sw(s(60)), 1);
+        assert_eq!(sw(s(1000 * 3600)), 999);
+    }
 
     fn s(n: u64) -> Duration {
         Duration::from_secs(n)

@@ -29,9 +29,39 @@ pub fn ram_tip(load: Option<u32>, used_tenths: u64, total_tenths: u64) -> String
     }
 }
 
+#[allow(dead_code)] // wired in S5-T3
+const TIMER_LABEL: &str = "Таймер";
+#[allow(dead_code)]
+const STOPWATCH_LABEL: &str = "Секундомер";
+#[allow(dead_code)]
+const PAUSED_SUFFIX: &str = " (пауза)";
+
+/// Tooltip of the timer icon; `clock` is the `m:ss` string.
+#[allow(dead_code)]
+pub fn timer_tip(stopwatch: bool, paused: bool, clock: &str) -> String {
+    let label = if stopwatch {
+        STOPWATCH_LABEL
+    } else {
+        TIMER_LABEL
+    };
+    let suffix = if paused { PAUSED_SUFFIX } else { "" };
+    format!("{label}: {clock}{suffix}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fr_5_ac3_timer_tip_fits_sz_tip() {
+        assert_eq!(timer_tip(true, false, "1:05"), "Секундомер: 1:05");
+        assert_eq!(timer_tip(false, false, "24:59"), "Таймер: 24:59");
+        assert_eq!(timer_tip(false, true, "24:59"), "Таймер: 24:59 (пауза)");
+        let longest =
+            crate::sources::timer::clock(std::time::Duration::from_secs(u64::MAX / 2), false);
+        let tip = timer_tip(true, true, &longest);
+        assert!(tip.encode_utf16().count() <= 127);
+    }
     use crate::sources::mem::tenths_of_gb;
 
     #[test]
