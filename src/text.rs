@@ -1,13 +1,8 @@
 //! User-facing texts (Russian, see docs/decisions.md). No literals in logic code.
 
-/// Tray tooltip of the static icon.
-pub const TRAY_TIP: &str = "taskmon";
-
 /// Context menu item that quits the app.
 pub const MENU_EXIT: &str = "Выход";
 
-// Used by the tick from S4-T4.
-#[cfg_attr(not(test), allow(dead_code))]
 /// Tooltip of the CPU icon; `None` means no value yet.
 pub fn cpu_tip(v: Option<u32>) -> String {
     match v {
@@ -16,7 +11,6 @@ pub fn cpu_tip(v: Option<u32>) -> String {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 /// Tooltip of the RAM icon; sizes are tenths of GB, shown with a decimal comma.
 pub fn ram_tip(load: Option<u32>, used_tenths: u64, total_tenths: u64) -> String {
     match load {
