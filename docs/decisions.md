@@ -30,3 +30,8 @@ One line each: date – decision – reason.
 2026-11-25 – Choosing a timer menu item («Секундомер», «Таймер N мин») starts it at once; «Сброс» stops it and shows the start value (stage 5, Q1 e).
 2026-11-25 – Timer texts (stage 5, Q3): menu «Секундомер», «Таймер N мин», «Сброс»; balloon title «Таймер», body «Таймер на N мин завершён».
 2026-11-25 – The countdown end is noticed by a one-shot `SetTimer` (id 2) set for the exact remaining time, not only by the 1 s poll; stale fires are harmless (stage 5, Q4 b).
+2026-11-26 – GPU (stage 6, Q1): NVML through the `nvml-wrapper` crate, as in the spec.
+2026-11-26 – GPU (stage 6, Q3): `nvml.dll` is loaded only by full path (System32 via `GetSystemDirectoryW`, then `%ProgramFiles%\NVIDIA Corporation\NVSMI`) with `Nvml::builder().lib_path`, never the bare name; `main` calls `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`.
+2026-11-26 – GPU (stage 6, Q2): no «GPU» menu checkbox; the icon is visible whenever NVML works.
+2026-11-26 – GPU (stage 6, Q4): tooltip «GPU: N °C» / «GPU: –».
+2026-11-26 – GPU (stage 6, Q5): reads every 2 s; re-init right after the first failed read, then at most once per 60 s; read errors GpuLost, DriverNotLoaded and Uninitialized also trigger re-init.
