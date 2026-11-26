@@ -5,6 +5,7 @@ use nvml_wrapper::Nvml;
 use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 use nvml_wrapper::error::NvmlError;
 use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
@@ -27,9 +28,7 @@ fn nvml_paths() -> Vec<PathBuf> {
     // SAFETY: `buf` is a valid writable buffer; the call returns the length written (0 on error).
     let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
     if n > 0 && n < buf.len() {
-        paths.push(
-            PathBuf::from(OsString::from(String::from_utf16_lossy(&buf[..n]))).join("nvml.dll"),
-        );
+        paths.push(PathBuf::from(OsString::from_wide(&buf[..n])).join("nvml.dll"));
     }
     if let Some(pf) = std::env::var_os("ProgramFiles") {
         paths.push(PathBuf::from(pf).join(r"NVIDIA Corporation\NVSMI\nvml.dll"));

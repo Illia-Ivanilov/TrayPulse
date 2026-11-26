@@ -34,5 +34,4 @@ One line each: date – decision – reason.
 2026-11-26 – GPU (stage 6, Q3): `nvml.dll` is loaded only by full path (System32 via `GetSystemDirectoryW`, then `%ProgramFiles%\NVIDIA Corporation\NVSMI`) with `Nvml::builder().lib_path`, never the bare name; `main` calls `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`.
 2026-11-26 – GPU (stage 6, Q2): no «GPU» menu checkbox; the icon is visible whenever NVML works.
 2026-11-26 – GPU (stage 6, Q4): tooltip «GPU: N °C» / «GPU: –».
-2026-11-26 – GPU (stage 6, Q5): reads every 2 s; re-init right after the first failed read, then at most once per 60 s; read errors GpuLost, DriverNotLoaded and Uninitialized also trigger re-init.
 2026-11-26 – GPU read every 2 s (`GPU_INTERVAL`), first re-init right after the first failed read, then at most once per 60 s (`GPU_RETRY`), reads continue in between; any read error shows «–» and is logged only when a failure streak starts; both are `const` in `src/sources/gpu.rs` until config at stage 8 – FR-6 AC2/AC3, Q5.
