@@ -4,7 +4,7 @@ Project and crate name: `traypulse` (repository TrayPulse). Source: the original
 
 ## 1. Goal and success criteria
 
-A lightweight Windows 10/11 program written in Rust that shows, as tray icons with drawn digits: CPU load, RAM usage, GPU temperature, battery level of one Bluetooth LE device, plus a timer/stopwatch. One program for all of it, no kernel driver, no administrator rights.
+A lightweight Windows 10/11 program written in Rust that shows, as tray icons with drawn digits: CPU load, RAM usage, GPU temperature, battery level of a Hellyberry HM47 Pro mouse (read from its 2.4 GHz dongle), plus a timer/stopwatch. One program for all of it, no kernel driver, no administrator rights.
 
 Why tray icons: Windows 11 has no API to embed into the taskbar (no DeskBand), and CPU temperature needs a kernel driver. `Shell_NotifyIconW` is an official API and survives Windows updates. Taskbar overlay and drivers are optional additions after MVP.
 
@@ -25,7 +25,7 @@ One role: the person who runs the program on their own PC. No accounts, no netwo
 
 **MVP (in scope)**
 
-- Four icons: CPU load (%), RAM used (%), GPU temperature (°C), battery of one Bluetooth LE device (%).
+- Four icons: CPU load (%), RAM used (%), GPU temperature (°C), battery of the Hellyberry HM47 Pro mouse through its dongle (%).
 - GPU: temperature from D3DKMT adapter perf data (any vendor whose driver reports it; verified on NVIDIA).
 - Timer and stopwatch: one separate icon, time chosen from the menu, Windows notification at the end.
 - Menu: toggle each icon, autostart, exit.
@@ -34,7 +34,7 @@ One role: the person who runs the program on their own PC. No accounts, no netwo
 
 **After MVP** (do not implement)
 
-1. Stage 10: AMD GPU, network (`GetIfTable2`), Logitech dongle (HID++ via `hidapi`), then Razer. Each device tested on real hardware.
+1. Stage 10: Bluetooth LE battery (GATT Battery Service through WinRT in a background thread, notification subscription; the former stage 7, kept below as FR-10), AMD GPU, network (`GetIfTable2`), Logitech dongle (HID++ via `hidapi`), then Razer. Each device tested on real hardware.
 2. Stage 11: CPU temperature through PawnIO as an optional feature (not bundled, not installed).
 3. Stage 12: MSIX package, Microsoft Store and winget, `cargo-deny` before publishing.
 4. Stage 13: taskbar overlay, only if users ask.
@@ -110,7 +110,43 @@ Acceptance criteria:
 - AC4: access goes through a small trait `GpuTemp` so the logic is tested with a fake: normal read, read error («–»), init error (icon hidden), retry pacing.
 - AC5 (manual): matches the driver panel or HWiNFO; no adapter with a temperature (or Windows Sandbox) means no icon and no errors; Private Bytes with the GPU source on still ≤ 10 MB (NVML cost ~19 MB, which is why D3DKMT is used).
 
-### FR-7 Bluetooth LE battery (stage 7)
+### FR-7 Mouse battery through the 2.4 GHz dongle (stage 7)
+
+Battery of the Hellyberry HM47 Pro mouse in %, read from its 2.4 GHz dongle (VID 0x379A, PID 0xA205). Green digits on the dock, «–» when the mouse sleeps or the dongle is unplugged. Read-only: nothing is ever written to the device. The protocol was found by research: `docs/mouse-battery.md`, local prototype `docs/mouse-battery/battery.py` (not committed, see `.gitignore`).
+
+One background `std::thread` owns the HID handles. Results come back with `PostMessageW(hwnd, WM_APP_MOUSE, ..)`, the `HWND` is passed as `isize`. Win32 HID API of the `windows` crate only, no `hidapi` and no other new crate. Crate features: `Win32_Devices_HumanInterfaceDevice`, `Win32_Devices_DeviceAndDriverInstallation`, `Win32_Storage_FileSystem`, `Win32_System_IO`, `Win32_System_Threading`.
+
+- AC1: find the dongle HID interfaces with `CM_Get_Device_Interface_ListW` and the GUID from `HidD_GetHidGuid`, filter by VID/PID (constants in `mouse.rs`; a device table is stage 12). Among them pick two collections with `HidD_GetPreparsedData` + `HidP_GetCaps` (usage page 0x000A, usage 0x00): one with an input report (Col04) and one with feature reports (Col05). Buffer sizes come from caps (`InputReportByteLength`, `FeatureReportByteLength`), never hardcoded.
+- AC2: open both with `CreateFileW` and `FILE_SHARE_READ | FILE_SHARE_WRITE` (the vendor program may hold the dongle); Col04 with `FILE_FLAG_OVERLAPPED`. Handles are RAII wrappers closed on every path.
+- AC3: polling: `HidD_GetFeature` on Col05 with byte 0 = 0x05; the dongle answers with input report 4 on Col04. Once at start, then every 60 s (a constant until stage 8). Col04 is also listened to all the time: report 4 arrives by itself on docking and undocking, DPI change, sleep, wake-up and a percent change.
+- AC4: pure function `parse_report4(&[u8]) -> Option<MouseState>`, `MouseState { connected, percent, charging }`: byte 0 = 0x04 (otherwise `None`), byte 1 = link (0 = mouse asleep or off), byte 4 = charge in %, byte 5 = charging (1 = on the dock). Percent outside 0–100 or a short buffer gives `None`.
+- AC5: thread loop: overlapped `ReadFile` on Col04 and `WaitForMultipleObjects` (read event, stop event) with a 60 s timeout; on timeout send GET 0x05. On exit: set the stop event, `CancelIoEx`, join.
+- AC6: display: connected shows the percent; on the dock the same digits in green; asleep shows «–» and the tooltip «Мышь: спит» (never 0%); no dongle at start hides the icon and writes one INFO log line. Tooltip: «Мышь: 40%» / «Мышь: 100%, заряжается».
+- AC7: dongle unplugged (`ReadFile` or `HidD_GetFeature` fails): close the handles, the icon shows «–», search for the dongle again every 60 s. `RegisterDeviceNotification` is not needed in the MVP.
+- AC8: access through a small trait `MouseSource`, so the logic is tested with fake reports.
+- AC9: forbidden in the code: `HidD_SetFeature`, `HidD_SetOutputReport`, `WriteFile` to the dongle. Only GET feature 0x05 and reading input report 4.
+- Tests: `parse_report4` on real reports from the research: `04 01 02 02 28 00 00 00 01 95` is 40%, not charging; `04 01 02 02 64 01 00 00 01 95` is 100%, charging; `04 00 04 02 28 00 00 00 01 95` is not connected; a foreign report ID, a short buffer and percent 0xC8 give `None`. Logic with a fake `MouseSource`: no dongle hides the icon; a read error gives «–» and the search runs at most once per 60 s; asleep gives «–». Leak test: after 1000 "open – close" cycles `GetProcessHandleCount` does not grow.
+- AC10 (manual): percent matches `python docs/mouse-battery/battery.py`; mouse on the dock gives green digits within 4–8 s, taken off gives normal ones; mouse switched off gives «–» and «спит», switched on brings the percent back without restarting the program; dongle pulled out gives «–» without errors, plugged in brings the percent back within a minute; works while the vendor HM47 PRO program is open; after an hour Private Bytes and CPU are within NFR-1 and NFR-2.
+- Limits: accuracy ±10% (this is what the firmware reports); behaviour below 20% is not verified; the protocol is undocumented and a firmware update may break it, then the icon shows «–», it does not crash.
+
+### FR-8 Settings and autostart (stage 8)
+
+- AC1: `config.rs` struct with `#[serde(default)]`, path `%APPDATA%\traypulse\config.toml` (from the `APPDATA` environment variable). Holds visible icons, timer durations.
+- AC2: no file gives defaults; a corrupt file is renamed to `config.toml.bad`, defaults are used, the event is logged; out-of-range values (e.g. interval < 500 ms) are clamped.
+- AC3: saved after every menu change through a temp file and `std::fs::rename`. Tests use a temp folder, never the real `APPDATA`: save/load round trip, partial file gets defaults, corrupt file gives defaults, bad values clamped.
+- AC4: autostart writes value `traypulse` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` = quoted `std::env::current_exe()` path via `windows-registry`. The menu checkbox shows the real registry state, not the config.
+- AC5 (manual): icon choice survives a reboot; autostart toggles from the menu and the program starts after sign-in; a hand-corrupted `config.toml` does not crash the program.
+
+### FR-9 Release 0.1 (stage 9)
+
+- AC1: exe icon and version resource via `winresource` in `build.rs`.
+- AC2: `.github/workflows/release.yml` on tag `v*`, `windows-latest`: `cargo build --release` and `gh release create` with `traypulse.exe`. `contents: write` only in this workflow.
+- AC3: README with screenshot, install steps, 0.1 limits (battery of the Hellyberry HM47 Pro mouse through its dongle only, one GPU vendor), the SmartScreen warning, how to pin tray icons.
+- AC4 (manual): the release exe runs in Windows Sandbox; all "MVP is done when" items below are ticked.
+
+### FR-10 Bluetooth LE battery (stage 10, after MVP – do not implement now)
+
+Moved here unchanged from the former stage 7.
 
 All WinRT lives in one background `std::thread` with `RoInitialize(RO_INIT_MULTITHREADED)`; blocking `.get()` is allowed only there. Main thread sends commands over `std::sync::mpsc`; results come back with `PostMessageW(hwnd, WM_APP + 2, level, 0)`, the `HWND` is passed as `isize`. The device list goes over a channel plus a notification message.
 
@@ -121,28 +157,13 @@ All WinRT lives in one background `std::thread` with `RoInitialize(RO_INIT_MULTI
 - AC5: submenu «Устройство» lists devices; an empty list shows «Нет устройств с данными о заряде».
 - AC6 (manual): level matches "Settings – Bluetooth & devices"; turning the mouse off gives «–», turning it on restores the value within a minute, no crash; the mouse does not drain noticeably faster (otherwise poll less often); Private Bytes with active WinRT ≤ 10 MB.
 
-### FR-8 Settings and autostart (stage 8)
-
-- AC1: `config.rs` struct with `#[serde(default)]`, path `%APPDATA%\traypulse\config.toml` (from the `APPDATA` environment variable). Holds visible icons, device, timer durations.
-- AC2: no file gives defaults; a corrupt file is renamed to `config.toml.bad`, defaults are used, the event is logged; out-of-range values (e.g. interval < 500 ms) are clamped.
-- AC3: saved after every menu change through a temp file and `std::fs::rename`. Tests use a temp folder, never the real `APPDATA`: save/load round trip, partial file gets defaults, corrupt file gives defaults, bad values clamped.
-- AC4: autostart writes value `traypulse` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` = quoted `std::env::current_exe()` path via `windows-registry`. The menu checkbox shows the real registry state, not the config.
-- AC5 (manual): icon and device choice survive a reboot; autostart toggles from the menu and the program starts after sign-in; a hand-corrupted `config.toml` does not crash the program.
-
-### FR-9 Release 0.1 (stage 9)
-
-- AC1: exe icon and version resource via `winresource` in `build.rs`.
-- AC2: `.github/workflows/release.yml` on tag `v*`, `windows-latest`: `cargo build --release` and `gh release create` with `traypulse.exe`. `contents: write` only in this workflow.
-- AC3: README with screenshot, install steps, 0.1 limits (Bluetooth LE only, one GPU vendor), the SmartScreen warning, how to pin tray icons.
-- AC4 (manual): the release exe runs in Windows Sandbox; all "MVP is done when" items below are ticked.
-
 ## 5. Data model
 
 No database. Two local files and one registry value:
 
 | Item | Location | Content |
 | --- | --- | --- |
-| Config | `%APPDATA%\traypulse\config.toml` | Visible icons, selected BLE device id, timer durations, polling tunables |
+| Config | `%APPDATA%\traypulse\config.toml` | Visible icons, timer durations, polling tunables |
 | Log | `%LOCALAPPDATA%\traypulse\traypulse.log` | Errors, source init failures, ignored values, panics |
 | Autostart | `HKCU\...\Run\traypulse` | Quoted exe path |
 
@@ -155,11 +176,12 @@ Nothing leaves the machine. No telemetry.
 | CPU load | `GetSystemTimes` | No | 4 |
 | RAM | `GlobalMemoryStatusEx` | No | 4 |
 | GPU temperature | D3DKMT (`gdi32.dll`): `D3DKMTEnumAdapters2`, `D3DKMTQueryAdapterInfo` | No | 6 |
-| BLE battery | GATT Battery Service, subscription to notifications | No | 7 |
+| Mouse battery | Win32 HID (`windows` crate): `CM_Get_Device_Interface_ListW`, `HidD_GetFeature`, overlapped `ReadFile`; read-only | No | 7 |
+| BLE battery | GATT Battery Service, subscription to notifications | No | 10 |
 | Timer, stopwatch | internal | No | 5 |
 | Theme | registry value `SystemUsesLightTheme` | No | 3 |
 
-Not now: network, Logitech HID++ 2.0, Razer, CPU temperature through PawnIO, ADLX (see "After MVP"). Check a license before reusing foreign code (LGS Tray Battery is GPL-3.0).
+Not now: Bluetooth LE battery (stage 10), network, Logitech HID++ 2.0, Razer, CPU temperature through PawnIO, ADLX (see "After MVP"). Check a license before reusing foreign code (LGS Tray Battery is GPL-3.0).
 
 ## 7. Non-functional requirements
 
@@ -173,13 +195,13 @@ Not now: network, Logitech HID++ 2.0, Razer, CPU temperature through PawnIO, ADL
 | NFR-6 | UI texts are Russian, in a resource file; code, comments, commits, docs are English | all |
 | NFR-7 | Only official APIs; DLLs loaded dynamically; no `unwrap()` outside tests (`clippy::unwrap_used = "deny"`) | all |
 
-Performance rules: per-source polling interval (CPU and RAM 1 s, GPU 2 s, battery once a minute or on device notification); an icon is redrawn only if the shown value changed; no async runtime, no WebView, no GUI framework.
+Performance rules: per-source polling interval (CPU and RAM 1 s, GPU 2 s, mouse battery: report 4 pushed by the dongle plus a poll once a minute); an icon is redrawn only if the shown value changed; no async runtime, no WebView, no GUI framework.
 
 Security: no network, no secrets, no elevation (`asInvoker`). DPI awareness PerMonitorV2 via manifest.
 
 ## 8. Testing levels
 
-- **Unit (`cargo test`)**: pure functions (`format_value`, `font_height`, `usage`, timer state machine, BLE byte parser, config round trip and clamping) and logic with fakes (`GpuTemp`, BLE events, redraw counting in `app.rs`).
+- **Unit (`cargo test`)**: pure functions (`format_value`, `font_height`, `usage`, timer state machine, `parse_report4`, config round trip and clamping) and logic with fakes (`GpuTemp`, `MouseSource`, redraw counting in `app.rs`).
 - **Integration (`cargo test`, Windows CI)**: GDI leak test (10 000 icons).
 - **Manual**: everything that needs a real taskbar, mouse, GPU or time (icon look, Explorer restart, DPI/theme, real device, notifications, memory over an hour, GDI objects overnight). Collected as "check by hand" lists per stage; agents cannot see the taskbar or a real mouse.
 - **No E2E framework.** Rule for sources: OS calls in a thin wrapper, computation in pure functions that need no hardware.
@@ -189,7 +211,7 @@ Security: no network, no secrets, no elevation (`asInvoker`). DPI awareness PerM
 - [ ] Private Bytes ≤ 10 MB after an hour, CPU at idle < 0.5%
 - [ ] After `taskkill /f /im explorer.exe` and starting Explorer, icons return by themselves
 - [ ] Digits readable at 100%, 150%, 200%, light and dark theme
-- [ ] Mouse battery updates and matches "Settings – Bluetooth"; on disconnect the icon shows «–» and does not crash
+- [ ] Mouse battery updates and matches `battery.py`; on the dock the digits are green; when the mouse sleeps or the dongle is unplugged the icon shows «–» and does not crash
 - [ ] If no adapter reports a temperature, the GPU icon is simply hidden
 - [ ] Works on clean Windows 10 and Windows 11 without admin rights
 - [ ] A week of use without crashes or memory growth
@@ -206,10 +228,10 @@ The `/run-stage` loop starts at stage 2. Stage 1 is manual and already done.
 | 4. CPU and RAM | FR-3, FR-4 | Same, plus manual checks of FR-3, FR-4 |
 | 5. Timer and stopwatch | FR-5 | Same, plus manual checks of FR-5 |
 | 6. GPU temperature | FR-6 | Same, plus manual checks of FR-6 |
-| 7. Bluetooth LE battery | FR-7 | Same, plus manual checks of FR-7 |
+| 7. Mouse battery through the dongle | FR-7 | Same, plus manual checks of FR-7 |
 | 8. Settings and autostart | FR-8 | Same, plus manual checks of FR-8 |
 | 9. Release 0.1 | FR-9, NFR-1–5 | All "MVP is done when" items ticked |
-| 10–13 | After MVP | Not planned now |
+| 10–13 | After MVP (stage 10 includes Bluetooth LE battery, FR-10) | Not planned now |
 
 A stage is done when the check command is green, CI is green and the manual checks passed.
 
@@ -222,7 +244,7 @@ src/tray.rs        Shell_NotifyIconW, menu, notifications
 src/render.rs      text to HICON (GDI) + pure formatting function
 src/config.rs      TOML, defaults, autostart
 src/log.rs         file writer, panic hook
-src/sources/       cpu.rs, mem.rs, gpu.rs, ble.rs, timer.rs
+src/sources/       cpu.rs, mem.rs, gpu.rs, mouse.rs, timer.rs
 ```
 
 ## 10. Assumptions and open questions
@@ -238,7 +260,7 @@ Default technical decisions (change only through `docs/questions.md`):
 | Topic | Decision | Reason |
 | --- | --- | --- |
 | Tray and menu | `Shell_NotifyIconW` and `TrackPopupMenu` directly through the `windows` crate, one hidden window | One window gets clicks, `TaskbarCreated`, timer, theme change, background-thread messages; fewer dependencies |
-| Threads | Window, icons, CPU/RAM/GPU polling on the main thread; Bluetooth on one background thread, result via `PostMessageW` | WinRT async calls take seconds and events arrive on a pool thread; the main thread must not block |
+| Threads | Window, icons, CPU/RAM/GPU polling on the main thread; the mouse dongle (HID) on one background thread, result via `PostMessageW` | Overlapped HID reads and waits for events must not block the main thread |
 | Drawing | GDI through `windows`, no extra crates | Already in the system |
 | CPU and RAM | `GetSystemTimes`, `GlobalMemoryStatusEx`, no `sysinfo` | Two calls instead of a heavy dependency |
 | GPU temperature | D3DKMT via the `windows` crate (`Wdk_Graphics_Direct3D`) | No new dependency, ~0 MB; no adapter with a temperature means the source is off, no errors |
@@ -254,4 +276,4 @@ Open questions:
 - Resolved at stage 4 (2026-11-25): «100» stays condensed on the icon, no clamp to «99»; see `docs/decisions.md`.
 - Timer behaviour after computer sleep: decided at stage 5 and recorded in `docs/decisions.md`.
 
-Risks: GDI object leaks on redraw (leak test, overnight counter); Windows hides new icons in the tray overflow (show a hint on first start on how to pin them); not every BLE device exposes battery (list only devices with the battery service); unsigned exe triggers SmartScreen (documented in README; Store after MVP); `SystemUsesLightTheme` is undocumented (white text if missing).
+Risks: GDI object leaks on redraw (leak test, overnight counter); Windows hides new icons in the tray overflow (show a hint on first start on how to pin them); the mouse protocol is undocumented and a firmware update may break it (the icon shows «–», no crash); unsigned exe triggers SmartScreen (documented in README; Store after MVP); `SystemUsesLightTheme` is undocumented (white text if missing).
