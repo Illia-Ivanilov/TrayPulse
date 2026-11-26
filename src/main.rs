@@ -1,7 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-#[cfg_attr(not(test), allow(dead_code))]
 mod config;
 mod error;
 mod log;
@@ -142,13 +141,17 @@ unsafe extern "system" fn wnd_proc(
         }
         Some(Event::ShowMenu { x, y }) => {
             // No state: re-entered during a Shell call; the user can right-click again.
-            let Some(vis) = STATE.with_borrow(|s| {
-                s.as_ref()
-                    .map(|s| Metric::ALL.map(|m| s.slots[m as usize].visible))
+            let Some((vis, minutes)) = STATE.with_borrow(|s| {
+                s.as_ref().map(|s| {
+                    (
+                        Metric::ALL.map(|m| s.slots[m as usize].visible),
+                        s.config.timer_minutes.clone(),
+                    )
+                })
             }) else {
                 return LRESULT(0);
             };
-            let items = app::menu_items(vis);
+            let items = app::menu_items(vis, &minutes);
             let items: Vec<_> = items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
             match tray::OwnedMenu::new(&items) {
                 Ok(menu) => tray::show_menu(hwnd, &menu, x, y),
@@ -273,7 +276,15 @@ fn run() -> Result<(), Error> {
     // SAFETY: static NUL-terminated name.
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     TASKBAR_CREATED.set(taskbar_created);
-    let mut state = State::new()?;
+    let config = match config::default_path() {
+        Some(p) => config::load(&p, log::log),
+        None => {
+            log::log("INFO", "APPDATA is not set: default settings");
+            config::Config::default()
+        }
+    };
+    let poll_ms = config.poll_interval_ms;
+    let mut state = State::new(config)?;
     // Once at start (FR-6 AC1): on failure the GPU icon stays hidden, no dialog, no retries
     // (only an adapter that worked before is re-initialised, inside `Gpu`).
     match gpu::D3dkmtTemp::open() {
@@ -292,7 +303,7 @@ fn run() -> Result<(), Error> {
     }
     STATE.set(Some(state));
     // SAFETY: our own window on this thread, no callback (WM_TIMER); dies with the window.
-    if unsafe { SetTimer(Some(hwnd), app::POLL_TIMER_ID, app::POLL_INTERVAL_MS, None) } == 0 {
+    if unsafe { SetTimer(Some(hwnd), app::POLL_TIMER_ID, poll_ms, None) } == 0 {
         // Not fatal: icons stay «–».
         log::log("ERROR", &windows::core::Error::from_thread().to_string());
     }

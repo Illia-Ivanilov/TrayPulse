@@ -11,6 +11,7 @@ pub enum Error {
     /// Settings file read/write problem.
     Io(std::io::Error),
     /// Settings problem that is not an I/O status.
+    #[allow(dead_code)] // constructed by config::to_toml, wired in S8-T4
     Config(&'static str),
 }
 

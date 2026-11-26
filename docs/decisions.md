@@ -20,13 +20,13 @@ One line each: date – decision – reason.
 2026-11-25 – Tooltip labels are «CPU» and «RAM», the same words as the menu items (Q3).
 2026-11-25 – `NIF_SHOWTIP` is set in `NIM_MODIFY` as well as `NIM_ADD`: learn.microsoft.com NOTIFYICONDATAW does not say the flag carries over from `NIM_ADD`, so the standard tooltip is requested on every call.
 2026-11-25 – The last visible icon cannot be hidden from the menu (Q1 option a) – otherwise no icon, no menu, no way to exit; revisit at stage 5.
-2026-11-25 – Poll interval is `const POLL_INTERVAL_MS = 1000` in `app.rs` until config at stage 8 (Q4 option a) – FR-8 scope, same as the stage 3 drawing constants.
+2026-11-25 – Poll interval is `const POLL_INTERVAL_MS = 1000` in `app.rs` until config at stage 8 (Q4 option a) – FR-8 scope, same as the stage 3 drawing constants. Done by FR-8 (S8-T3): now `config.poll_interval_ms`.
 2026-11-25 – «100» stays condensed on the icon, `format_value` is not clamped to «99» – the user judged live values in the tray at 100% scale and accepted it; closes the stage 3 deferral.
 2026-11-25 – Single digits are drawn larger than two-digit values (`HEIGHT_EIGHTHS_1` vs `HEIGHT_EIGHTHS_N`) – by design, two glyphs need the width; the user saw the difference in the live tray and accepted it.
 2026-11-25 – The old `%LOCALAPPDATA%\taskmon` folder and the `Local\taskmon-single-instance` mutex are abandoned by the rename – nothing migrates; delete the old log folder by hand.
 2026-11-25 – The timer icon is always visible with no menu checkbox, so CPU and RAM can both be hidden (the «last visible icon» rule from stage 4 is unchanged); the menu stays reachable through the timer icon (stage 5, Q2).
 2026-11-25 – Timer defaults (stage 5, Q1): (a) starts as a stopped stopwatch showing «0»; (b) stopwatch icon shows seconds in the first minute, then whole minutes, capped at 999; (c) tooltip «Секундомер: 1:05» / «Таймер: 24:59» with « (пауза)» suffix when paused; (d) a click on a finished countdown restarts it from the full duration.
-2026-11-25 – Timer menu lengths are `const TIMER_MINUTES = [5, 10, 15, 25, 45, 60]` in `app.rs` until config at stage 8 (FR-5 Q3 option a) – FR-8 scope, same as `POLL_INTERVAL_MS`.
+2026-11-25 – Timer menu lengths are `const TIMER_MINUTES = [5, 10, 15, 25, 45, 60]` in `app.rs` until config at stage 8 (FR-5 Q3 option a) – FR-8 scope, same as `POLL_INTERVAL_MS`. Done by FR-8 (S8-T3): now `config.timer_minutes`.
 2026-11-25 – Choosing a timer menu item («Секундомер», «Таймер N мин») starts it at once; «Сброс» stops it and shows the start value (stage 5, Q1 e).
 2026-11-25 – Timer texts (stage 5, Q3): menu «Секундомер», «Таймер N мин», «Сброс»; balloon title «Таймер», body «Таймер на N мин завершён».
 2026-11-25 – The countdown end is noticed by a one-shot `SetTimer` (id 2) set for the exact remaining time, not only by the 1 s poll; stale fires are harmless (stage 5, Q4 b).
@@ -51,3 +51,4 @@ One line each: date – decision – reason.
 2026-11-26 – Autostart (stage 8, Q4/Q5): enabled = HKCU Run value, unquoted, equals the current exe path case-insensitively; menu text «Автозапуск».
 2026-11-26 – Config (stage 8): clamp bounds are consts in `config.rs`: poll 500-10000 ms, gpu 1-60 s, mouse 10-600 s, timers 1-999 min, at most 10, empty list -> defaults; wrong-typed value = corrupt file; unknown keys ignored.
 2026-11-26 – Config (stage 8): clamping logs one generic WARN line (not per key); if the corrupt file cannot be renamed to `.bad` it stays in place and the next save overwrites it.
+2026-11-26 – S8-T3 measurement (release, 15 s after start, no config file): exe 315 392 B on develop -> 513 536 B with config/serde/toml wired (+198 KB); Private Bytes 1.98-2.02 MB -> 1.94-2.00 MB (no change) – NFR-1 ok, one-minute and one-hour numbers follow in S8-T8.

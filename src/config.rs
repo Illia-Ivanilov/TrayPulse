@@ -84,6 +84,7 @@ fn parse(s: &str) -> Result<Config, toml::de::Error> {
     parse_raw(s).map(Config::clamped)
 }
 
+#[allow(dead_code)] // wired in S8-T4 (save)
 pub fn to_toml(c: &Config) -> Result<String, Error> {
     toml::to_string(c).map_err(|_| Error::Config("cannot serialize settings"))
 }
@@ -94,7 +95,6 @@ pub fn path_in(base: &Path) -> PathBuf {
 }
 
 /// `%APPDATA%\traypulse\config.toml`; `None` when the variable is unset.
-#[allow(dead_code)] // wired in S8-T3
 pub fn default_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|b| path_in(Path::new(&b)))
 }
@@ -137,6 +137,7 @@ pub fn load(path: &Path, mut log: impl FnMut(&str, &str)) -> Config {
 }
 
 /// Writes via a temp file in the same folder, then renames over the target.
+#[allow(dead_code)] // wired in S8-T4
 pub fn save(path: &Path, c: &Config) -> Result<(), Error> {
     let text = to_toml(c)?;
     if let Some(dir) = path.parent() {
