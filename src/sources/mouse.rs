@@ -402,6 +402,74 @@ impl MouseSource for HidDongle {
     }
 }
 
+/// Thread loop: report 4 pushes, GET 0x05 on every wait timeout, re-search while closed.
+/// `Absent` is posted once if the first open fails; `Lost` and `log_error` once per
+/// failure streak (a streak ends with the next parsed report).
+pub fn run(
+    src: &mut dyn MouseSource,
+    interval: Duration,
+    mut post: impl FnMut(Update),
+    mut log_error: impl FnMut(&Error),
+) {
+    let mut open = src.open().is_ok();
+    let mut quiet = !open; // inside a failure streak: nothing more to post or log
+    if !open {
+        post(Update::Absent);
+    }
+    let mut ask = open;
+    loop {
+        if ask {
+            ask = false;
+            if let Err(e) = src.request() {
+                fail(src, &e, &mut open, &mut quiet, &mut post, &mut log_error);
+            }
+        }
+        match src.wait(interval) {
+            Ok(Wait::Stop) => {
+                if open {
+                    src.close();
+                }
+                return;
+            }
+            Ok(Wait::Report(r)) => {
+                if let (true, Some(s)) = (open, parse_report4(&r)) {
+                    quiet = false;
+                    post(Update::State(s));
+                }
+            }
+            Ok(Wait::Timeout) => {
+                if !open && src.open().is_ok() {
+                    open = true;
+                }
+                ask = open;
+            }
+            Err(e) if open => fail(src, &e, &mut open, &mut quiet, &mut post, &mut log_error),
+            Err(e) => {
+                // A closed source can only time out or stop; do not spin on a broken wait.
+                log_error(&e);
+                return;
+            }
+        }
+    }
+}
+
+fn fail(
+    src: &mut dyn MouseSource,
+    e: &Error,
+    open: &mut bool,
+    quiet: &mut bool,
+    post: &mut impl FnMut(Update),
+    log_error: &mut impl FnMut(&Error),
+) {
+    src.close();
+    *open = false;
+    if !*quiet {
+        *quiet = true;
+        post(Update::Lost);
+        log_error(e);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -589,5 +657,184 @@ mod tests {
         assert_eq!(decode(KIND_STATE | (101 << 8)), None);
         assert_eq!(decode(KIND_STATE | (1 << 20)), None);
         assert_eq!(decode(KIND_LOST | (1 << 8)), None);
+    }
+
+    /// Scripted source: `opens`/`requests` are popped per call (empty = Ok), `waits` per
+    /// `wait` (empty = Stop). Records calls and the timeouts passed to `wait`.
+    #[derive(Default)]
+    struct Fake {
+        opens: Vec<bool>,
+        requests: Vec<bool>,
+        waits: Vec<Result<Wait, Error>>,
+        calls: Vec<&'static str>,
+        timeouts: Vec<Duration>,
+    }
+
+    fn pop<T>(v: &mut Vec<T>) -> Option<T> {
+        (!v.is_empty()).then(|| v.remove(0))
+    }
+
+    impl MouseSource for Fake {
+        fn open(&mut self) -> Result<(), Error> {
+            self.calls.push("open");
+            if pop(&mut self.opens).unwrap_or(true) {
+                Ok(())
+            } else {
+                Err(Error::Mouse("fake"))
+            }
+        }
+        fn close(&mut self) {
+            self.calls.push("close");
+        }
+        fn request(&mut self) -> Result<(), Error> {
+            self.calls.push("request");
+            if pop(&mut self.requests).unwrap_or(true) {
+                Ok(())
+            } else {
+                Err(Error::Mouse("fake"))
+            }
+        }
+        fn wait(&mut self, t: Duration) -> Result<Wait, Error> {
+            self.calls.push("wait");
+            self.timeouts.push(t);
+            pop(&mut self.waits).unwrap_or(Ok(Wait::Stop))
+        }
+    }
+
+    fn report(percent: u8, connected: bool) -> Result<Wait, Error> {
+        let mut r = vec![0u8; 31];
+        r[0] = 4;
+        r[1] = u8::from(connected);
+        r[4] = percent;
+        Ok(Wait::Report(r))
+    }
+
+    const IV: Duration = Duration::from_secs(60);
+
+    /// Runs the loop; returns the posts and the number of `log_error` calls.
+    fn go(f: &mut Fake) -> (Vec<Update>, usize) {
+        let (mut posts, mut logs) = (vec![], 0);
+        run(f, IV, |u| posts.push(u), |_| logs += 1);
+        (posts, logs)
+    }
+
+    fn st(percent: u8, connected: bool) -> Update {
+        Update::State(MouseState {
+            connected,
+            percent,
+            charging: false,
+        })
+    }
+
+    #[test]
+    fn fr_7_ac6_no_dongle_posts_absent() {
+        let mut f = Fake {
+            opens: vec![false],
+            waits: vec![Ok(Wait::Timeout)],
+            ..Default::default()
+        };
+        let (posts, logs) = go(&mut f);
+        assert_eq!(posts, vec![Update::Absent]);
+        assert_eq!(logs, 0);
+        assert_eq!(f.timeouts, vec![IV, IV]); // waited, did not return at once
+    }
+
+    #[test]
+    fn fr_7_ac7_dongle_appears_after_absent() {
+        let mut f = Fake {
+            opens: vec![false, false, true],
+            waits: vec![Ok(Wait::Timeout), Ok(Wait::Timeout), report(40, true)],
+            ..Default::default()
+        };
+        let (posts, logs) = go(&mut f);
+        assert_eq!(posts, vec![Update::Absent, st(40, true)]);
+        assert_eq!(logs, 0);
+    }
+
+    #[test]
+    fn fr_7_ac3_request_at_start_and_on_timeout() {
+        let mut f = Fake {
+            waits: vec![Ok(Wait::Timeout), Ok(Wait::Timeout)],
+            ..Default::default()
+        };
+        go(&mut f);
+        assert_eq!(f.calls.iter().filter(|c| **c == "request").count(), 3);
+        assert_eq!(f.calls.iter().filter(|c| **c == "close").count(), 1);
+        assert!(f.timeouts.iter().all(|t| *t == IV));
+    }
+
+    #[test]
+    fn fr_7_ac4_reports_are_posted() {
+        let mut f = Fake {
+            waits: vec![
+                report(40, true),
+                Ok(Wait::Report(vec![5, 0, 0, 0, 0, 0])),
+                report(40, false),
+            ],
+            ..Default::default()
+        };
+        let (posts, _) = go(&mut f);
+        assert_eq!(posts, vec![st(40, true), st(40, false)]);
+    }
+
+    #[test]
+    fn fr_7_ac7_error_shows_dash_and_retries_once_per_interval() {
+        let mut f = Fake {
+            opens: vec![true, false, true],
+            waits: vec![
+                report(40, true),
+                Err(Error::Mouse("gone")),
+                Ok(Wait::Timeout),
+                Ok(Wait::Timeout),
+                report(41, true),
+            ],
+            ..Default::default()
+        };
+        let (posts, logs) = go(&mut f);
+        assert_eq!(posts, vec![st(40, true), Update::Lost, st(41, true)]);
+        assert_eq!(logs, 1);
+        let opens: Vec<usize> = f
+            .calls
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| **c == "open")
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(opens.len(), 3);
+        // between two opens there is always a wait (which returned Timeout)
+        for p in opens.windows(2) {
+            assert!(f.calls[p[0]..p[1]].contains(&"wait"));
+        }
+        let first_close = f
+            .calls
+            .iter()
+            .position(|c| *c == "close")
+            .expect("close called");
+        let err_wait = 3; // open, request, wait(report), wait(err)
+        assert!(first_close >= err_wait);
+    }
+
+    #[test]
+    fn fr_7_ac7_request_error_is_lost() {
+        let mut f = Fake {
+            requests: vec![true, false],
+            waits: vec![Ok(Wait::Timeout)],
+            ..Default::default()
+        };
+        let (posts, logs) = go(&mut f);
+        assert_eq!(posts, vec![Update::Lost]);
+        assert_eq!(logs, 1);
+        assert!(f.calls.contains(&"close"));
+    }
+
+    #[test]
+    fn fr_7_ac5_stop_while_closed_returns() {
+        let mut f = Fake {
+            waits: vec![Err(Error::Mouse("gone")), Ok(Wait::Stop)],
+            ..Default::default()
+        };
+        let (posts, _) = go(&mut f);
+        assert_eq!(posts, vec![Update::Lost]);
+        assert_eq!(f.calls.iter().filter(|c| **c == "open").count(), 1);
     }
 }
