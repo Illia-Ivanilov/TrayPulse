@@ -4,14 +4,15 @@ use std::fmt;
 #[derive(Debug)]
 pub enum Error {
     Windows(windows::core::Error),
-    Nvml(nvml_wrapper::error::NvmlError),
+    /// GPU source problem that is not an OS status.
+    Gpu(&'static str),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Windows(e) => write!(f, "windows error: {e}"),
-            Error::Nvml(e) => write!(f, "nvml error: {e}"),
+            Error::Gpu(e) => write!(f, "gpu error: {e}"),
         }
     }
 }
@@ -24,20 +25,12 @@ impl From<windows::core::Error> for Error {
     }
 }
 
-impl From<nvml_wrapper::error::NvmlError> for Error {
-    fn from(e: nvml_wrapper::error::NvmlError) -> Self {
-        Error::Nvml(e)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn fr_6_nvml_error_display() {
-        let s = Error::from(nvml_wrapper::error::NvmlError::DriverNotLoaded).to_string();
-        assert!(s.starts_with("nvml error:"));
-        assert!(s.contains("driver is not loaded"));
+    fn fr_6_gpu_error_display() {
+        assert_eq!(Error::Gpu("x").to_string(), "gpu error: x");
     }
 }

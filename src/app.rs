@@ -238,7 +238,7 @@ pub struct State {
     pub style: Style,
     cpu: cpu::Cpu,
     timer: Timer,
-    /// `None` when NVML is unavailable; the GPU slot then stays hidden (FR-6 AC1).
+    /// `None` when no GPU adapter reports a temperature; the GPU slot then stays hidden (FR-6 AC1).
     gpu: Option<Gpu>,
     /// Last read of each source failed; logged only on the ok-to-error transition.
     cpu_failed: bool,
@@ -859,7 +859,7 @@ mod tests {
             self.0
                 .pop_front()
                 .flatten()
-                .ok_or(nvml_wrapper::error::NvmlError::Uninitialized.into())
+                .ok_or(crate::error::Error::Gpu("fake"))
         }
         fn reinit(&mut self) -> Result<(), Error> {
             Ok(())

@@ -16,9 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::time::Instant;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::LibraryLoader::{
-    GetModuleHandleW, LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
-};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
@@ -246,8 +244,9 @@ fn run() -> Result<(), Error> {
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     TASKBAR_CREATED.set(taskbar_created);
     let mut state = State::new()?;
-    // Once at start (FR-6 AC1): on failure the GPU icon stays hidden, no dialog.
-    match gpu::NvmlTemp::open() {
+    // Once at start (FR-6 AC1): on failure the GPU icon stays hidden, no dialog, no retries
+    // (only an adapter that worked before is re-initialised, inside `Gpu`).
+    match gpu::D3dkmtTemp::open() {
         Ok(t) => state.set_gpu(gpu::Gpu::new(
             Box::new(t),
             gpu::GPU_INTERVAL,
@@ -279,10 +278,6 @@ fn run() -> Result<(), Error> {
 fn main() {
     log::install_panic_hook();
     log::log("INFO", "start");
-    // SAFETY: plain kernel32 call at startup; restricts implicit DLL loads to System32.
-    if let Err(e) = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) } {
-        log::log("ERROR", &e.to_string());
-    }
     if let Err(e) = run() {
         log::log("ERROR", &e.to_string());
     }

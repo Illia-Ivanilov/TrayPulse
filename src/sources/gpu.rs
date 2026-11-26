@@ -1,72 +1,106 @@
-//! NVIDIA GPU temperature through NVML (FR-6). `nvml.dll` is loaded at runtime by full path only.
+//! GPU temperature from D3DKMT adapter perf data (FR-6): no vendor DLL, no admin rights.
 
 use crate::error::Error;
-use nvml_wrapper::Nvml;
-use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
-use nvml_wrapper::error::NvmlError;
-use std::ffi::OsString;
-use std::os::windows::ffi::OsStringExt;
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+use windows::Wdk::Graphics::Direct3D::{
+    D3DKMT_ADAPTER_PERFDATA, D3DKMT_ADAPTERINFO, D3DKMT_CLOSEADAPTER, D3DKMT_ENUMADAPTERS2,
+    D3DKMT_QUERYADAPTERINFO, D3DKMTCloseAdapter, D3DKMTEnumAdapters2, D3DKMTQueryAdapterInfo,
+    KMTQAITYPE_ADAPTERPERFDATA,
+};
 
-/// The only seam between the polling logic and NVML.
+/// The only seam between the polling logic and the OS.
 pub trait GpuTemp {
-    /// Temperature of GPU 0 in °C.
+    /// GPU temperature in whole °C.
     fn read(&mut self) -> Result<u32, Error>;
-    /// Drops the NVML session and opens a new one.
+    /// Closes the adapter and looks for one again.
     fn reinit(&mut self) -> Result<(), Error>;
 }
 
-/// Stores only `Nvml`, never a `Device` (FR-6 AC2): the device is looked up on every read.
-pub struct NvmlTemp(Option<Nvml>);
-
-/// Candidate locations of `nvml.dll`, most trusted first. Never the bare name (DLL hijacking).
-fn nvml_paths() -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    let mut buf = [0u16; 260];
-    // SAFETY: `buf` is a valid writable buffer; the call returns the length written (0 on error).
-    let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
-    if n > 0 && n < buf.len() {
-        paths.push(PathBuf::from(OsString::from_wide(&buf[..n])).join("nvml.dll"));
-    }
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        paths.push(PathBuf::from(pf).join(r"NVIDIA Corporation\NVSMI\nvml.dll"));
-    }
-    paths
+/// `Temperature` is in tenths of °C; rounded to the nearest whole degree.
+fn tenths_to_c(t: u32) -> u32 {
+    t.saturating_add(5) / 10
 }
 
-fn init_nvml() -> Result<Nvml, Error> {
-    let mut last = NvmlError::DriverNotLoaded;
-    for path in nvml_paths() {
-        match Nvml::builder().lib_path(path.as_os_str()).init() {
-            Ok(nvml) => return Ok(nvml),
-            Err(e) => last = e,
+fn close(h: u32) {
+    // SAFETY: `h` is an adapter handle we got from D3DKMTEnumAdapters2 and close exactly once.
+    let _ = unsafe { D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: h }) };
+}
+
+/// Raw temperature (tenths of °C) of an adapter; error status for adapters without perf data.
+fn query_temp(h: u32) -> Result<u32, Error> {
+    let mut pd = D3DKMT_ADAPTER_PERFDATA::default();
+    let mut q = D3DKMT_QUERYADAPTERINFO {
+        hAdapter: h,
+        Type: KMTQAITYPE_ADAPTERPERFDATA,
+        pPrivateDriverData: (&raw mut pd).cast(),
+        PrivateDriverDataSize: size_of::<D3DKMT_ADAPTER_PERFDATA>() as u32,
+    };
+    // SAFETY: `q` points to `pd`, whose size is passed; both outlive the call.
+    unsafe { D3DKMTQueryAdapterInfo(&mut q) }.ok()?;
+    Ok(pd.Temperature)
+}
+
+/// Keeps one open adapter handle (the one that reported a temperature); closes it on drop.
+pub struct D3dkmtTemp(Option<u32>);
+
+impl D3dkmtTemp {
+    /// Called once at start (FR-6 AC1); an error means the source stays disabled.
+    pub fn open() -> Result<D3dkmtTemp, Error> {
+        let mut t = D3dkmtTemp(None);
+        t.init()?;
+        Ok(t)
+    }
+
+    fn init(&mut self) -> Result<(), Error> {
+        let mut infos = [D3DKMT_ADAPTERINFO::default(); 16];
+        let mut e = D3DKMT_ENUMADAPTERS2 {
+            NumAdapters: infos.len() as u32,
+            pAdapters: infos.as_mut_ptr(),
+        };
+        // SAFETY: `pAdapters` points to room for `NumAdapters` entries; the count is updated.
+        unsafe { D3DKMTEnumAdapters2(&mut e) }.ok()?;
+        for a in &infos[..(e.NumAdapters as usize).min(infos.len())] {
+            // ponytail: the first adapter with a temperature may be the iGPU on a dual-GPU
+            // laptop; GPU selection comes with settings at stage 10.
+            if self.0.is_none() && query_temp(a.hAdapter).is_ok_and(|t| t > 0) {
+                self.0 = Some(a.hAdapter);
+            } else {
+                close(a.hAdapter);
+            }
+        }
+        self.0
+            .map(|_| ())
+            .ok_or(Error::Gpu("no adapter reports a temperature"))
+    }
+
+    fn close(&mut self) {
+        if let Some(h) = self.0.take() {
+            close(h);
         }
     }
-    Err(last.into())
 }
 
-impl NvmlTemp {
-    /// Called once at start (FR-6 AC1); an error means the source stays disabled.
-    pub fn open() -> Result<NvmlTemp, Error> {
-        Ok(NvmlTemp(Some(init_nvml()?)))
-    }
-}
-
-impl GpuTemp for NvmlTemp {
+impl GpuTemp for D3dkmtTemp {
     fn read(&mut self) -> Result<u32, Error> {
-        let nvml = self.0.as_ref().ok_or(NvmlError::Uninitialized)?;
-        Ok(nvml
-            .device_by_index(0)?
-            .temperature(TemperatureSensor::Gpu)?)
+        let h = self.0.ok_or(Error::Gpu("adapter closed"))?;
+        match query_temp(h) {
+            Ok(t) if t > 0 => Ok(tenths_to_c(t)),
+            r => {
+                self.close();
+                Err(r.err().unwrap_or(Error::Gpu("zero temperature")))
+            }
+        }
     }
 
     fn reinit(&mut self) -> Result<(), Error> {
-        // Drop first (nvmlShutdown); on failure the field stays None.
-        self.0 = None;
-        self.0 = Some(init_nvml()?);
-        Ok(())
+        self.close();
+        self.init()
+    }
+}
+
+impl Drop for D3dkmtTemp {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -145,14 +179,14 @@ mod tests {
     impl GpuTemp for Fake {
         fn read(&mut self) -> Result<u32, Error> {
             self.reads.set(self.reads.get() + 1);
-            self.temp.get().ok_or(NvmlError::Uninitialized.into())
+            self.temp.get().ok_or(Error::Gpu("fake"))
         }
         fn reinit(&mut self) -> Result<(), Error> {
             self.reinits.set(self.reinits.get() + 1);
             if self.reinit_ok.get() {
                 Ok(())
             } else {
-                Err(NvmlError::DriverNotLoaded.into())
+                Err(Error::Gpu("fake"))
             }
         }
     }
@@ -247,9 +281,35 @@ mod tests {
 
     #[test]
     fn fr_6_ac2_closed_wrapper_reads_error() {
-        assert!(matches!(
-            NvmlTemp(None).read(),
-            Err(Error::Nvml(NvmlError::Uninitialized))
-        ));
+        assert!(matches!(D3dkmtTemp(None).read(), Err(Error::Gpu(_))));
+    }
+
+    #[test]
+    fn fr_6_ac2_temperature_rounds_to_whole_degrees() {
+        assert_eq!(tenths_to_c(500), 50);
+        assert_eq!(tenths_to_c(504), 50);
+        assert_eq!(tenths_to_c(505), 51);
+        assert_eq!(tenths_to_c(u32::MAX), u32::MAX / 10);
+    }
+
+    /// Real OS calls (safe without a GPU: enumeration just finds nothing): re-init cycles must
+    /// close every handle they open. On a machine without a GPU this still runs the enum path.
+    #[test]
+    fn fr_6_handle_leak_after_1000_reinit_cycles() {
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+        let count = || {
+            let mut n = 0;
+            // SAFETY: valid pseudo handle and out pointer.
+            unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut n) }.expect("handle count");
+            n
+        };
+        let mut t = D3dkmtTemp(None);
+        let _ = t.reinit();
+        let before = count();
+        for _ in 0..1000 {
+            let _ = t.reinit();
+        }
+        // Slack for handles of other test threads; a leak would add ~1000.
+        assert!(count() <= before + 20, "{} -> {}", before, count());
     }
 }
