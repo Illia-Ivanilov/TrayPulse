@@ -1,1 +1,49 @@
-# TaskBar Windows
+# TrayPulse
+
+A lightweight Windows 10/11 tray monitor written in Rust. It shows CPU load, RAM usage, GPU temperature, mouse battery and a timer as separate tray icons with drawn digits. No administrator rights, no drivers, no network access.
+
+![TrayPulse in the tray](docs/screenshot.png)
+<!-- TODO: the user commits docs/screenshot.png -->
+
+## Install
+
+1. Download `traypulse.exe` from the GitHub Releases page.
+2. Put it in any folder, for example `%LOCALAPPDATA%\Programs\TrayPulse`, and run it.
+3. Optional autostart: tick «Автозапуск» in the tray menu. It stores the current exe path, so move the exe to its final place first.
+
+Uninstall: untick «Автозапуск», choose «Выход», then delete the exe, `%APPDATA%\traypulse` and `%LOCALAPPDATA%\traypulse`.
+
+## Limits of 0.1
+
+- Mouse battery: only the Hellyberry HM47 Pro through its 2.4 GHz dongle (accuracy about ±10 %, the protocol is undocumented).
+- GPU temperature comes from D3DKMT and is verified on NVIDIA only. The icon is hidden if no adapter reports a temperature.
+- No CPU temperature.
+- Russian UI only.
+- Windows 10/11, x64.
+
+## SmartScreen
+
+The exe is not signed, so Windows may show "Windows protected your PC". Click «Подробнее» ("More info"), then "Run anyway". Some antivirus tools may also warn about programs that write to the `Run` registry key (the autostart feature).
+
+## Pinning tray icons
+
+Windows hides new tray icons in the overflow flyout by default.
+
+- Windows 11: Settings › Personalization › Taskbar › Other system tray icons › turn on `TrayPulse` (each icon is listed separately).
+- Windows 10: Settings › Personalization › Taskbar › "Select which icons appear on the taskbar".
+- Either version: drag the icons from the overflow flyout onto the taskbar.
+
+## Files
+
+- Config: `%APPDATA%\traypulse\config.toml`, created after the first menu change. Keys: `poll_interval_ms`, `gpu_interval_s`, `mouse_interval_s`, `timer_minutes`, and the `[icons]` table with `cpu` and `ram`. Out-of-range values are clamped; a corrupt file is renamed to `config.toml.bad` and defaults are used.
+- Log: `%LOCALAPPDATA%\traypulse\traypulse.log`.
+
+Nothing leaves the machine.
+
+## Build from source
+
+```
+cargo build --release
+```
+
+Needs the MSVC toolchain and the Windows SDK. The result is `target/release/traypulse.exe`.
