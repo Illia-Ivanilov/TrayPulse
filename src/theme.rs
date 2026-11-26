@@ -18,12 +18,6 @@ pub fn text_color(light: Option<u32>) -> u32 {
 const CHARGE_DARK: (u8, u8, u8) = (0x6C, 0xCB, 0x5F);
 const CHARGE_LIGHT: (u8, u8, u8) = (0x0F, 0x7B, 0x0F);
 
-/// GDI `COLORREF` (0x00BBGGRR) from RGB. Icons take 0xRRGGBB, see `charge_color`.
-#[cfg_attr(not(test), allow(dead_code))]
-pub const fn rgb_to_colorref(r: u8, g: u8, b: u8) -> u32 {
-    (b as u32) << 16 | (g as u32) << 8 | r as u32
-}
-
 /// Icon colour (0xRRGGBB, like `text_color`) for a charging slot: dark green on the light panel,
 /// light green otherwise (unknown theme = dark panel).
 pub fn charge_color(light: Option<u32>) -> u32 {
@@ -63,13 +57,6 @@ mod tests {
         assert_eq!(text_color(Some(0)), 0xFF_FFFF);
         assert_eq!(text_color(Some(1)), 0x00_0000);
         assert_eq!(text_color(None), 0xFF_FFFF);
-    }
-
-    #[test]
-    fn fr_7_ac6_rgb_to_colorref() {
-        assert_eq!(rgb_to_colorref(0x6C, 0xCB, 0x5F), 0x005F_CB6C);
-        assert_eq!(rgb_to_colorref(0x0F, 0x7B, 0x0F), 0x000F_7B0F);
-        assert_eq!(rgb_to_colorref(1, 2, 3), 0x0003_0201);
     }
 
     #[test]

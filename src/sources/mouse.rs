@@ -452,8 +452,8 @@ pub fn run(
             Err(e) if open => fail(src, &e, &mut open, &mut quiet, &mut post, &mut log_error),
             Err(e) => {
                 // A closed source can only time out or stop; do not spin on a broken wait.
+                // Closed means Absent or Lost was already posted, so only log.
                 log_error(&e);
-                post(Update::Lost);
                 return;
             }
         }
@@ -894,6 +894,18 @@ mod tests {
         assert_eq!(posts, vec![Update::Lost]);
         assert_eq!(logs, 1);
         assert!(f.calls.contains(&"close"));
+    }
+
+    #[test]
+    fn fr_7_ac6_broken_wait_on_never_opened_source_posts_no_lost() {
+        let mut f = Fake {
+            opens: vec![false],
+            waits: vec![Err(Error::Mouse("gone"))],
+            ..Default::default()
+        };
+        let (posts, logs) = go(&mut f);
+        assert_eq!(posts, vec![Update::Absent]);
+        assert_eq!(logs, 1);
     }
 
     #[test]

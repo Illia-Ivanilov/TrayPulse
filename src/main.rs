@@ -65,7 +65,8 @@ impl Drop for SingleInstance {
 /// Runs `f` on the state taken out of `STATE`, then puts it back. Nothing stays borrowed during
 /// `f`, so a message dispatched while `Shell_NotifyIconW` waits for Explorer re-enters `wnd_proc`
 /// safely. Returns false (and does not run `f`) when the state is taken; the caller decides
-/// whether to drop the message or repost it.
+/// whether to drop the message or repost it. `f` must not pump posted messages (no message loop,
+/// no `PeekMessage`): the `WM_APP_MOUSE` repost would be redelivered at once and busy-loop.
 fn with_state(f: impl FnOnce(&mut State)) -> bool {
     let Some(mut s) = STATE.take() else {
         return false;

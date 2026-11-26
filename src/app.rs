@@ -148,8 +148,8 @@ pub fn classify(msg: u32, wparam: WPARAM, lparam: LPARAM, taskbar_created: u32) 
         {
             Some(Event::TimerToggle)
         }
-        // Any setting change (incl. ImmersiveColorSet) re-reads the style; see docs/decisions.md.
         WM_APP_MOUSE => mouse::decode(wparam.0).map(Event::Mouse),
+        // Any setting change (incl. ImmersiveColorSet) re-reads the style; see docs/decisions.md.
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => Some(Event::StyleChanged),
         WM_TIMER if wparam.0 == POLL_TIMER_ID || wparam.0 == END_TIMER_ID => Some(Event::Tick),
         WM_COMMAND => MenuCommand::from_id((wparam.0 & 0xFFFF) as u16).map(Event::Command),
@@ -739,6 +739,27 @@ mod tests {
         }
     }
 
+    /// ARGB pixels of an icon's colour bitmap (`size` x `size`).
+    fn icon_pixels(icon: &OwnedIcon, size: i32) -> Vec<u32> {
+        use windows::Win32::Graphics::Gdi::{DeleteObject, GetBitmapBits};
+        use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+        let mut out = vec![0u32; (size * size) as usize];
+        let mut info = ICONINFO::default();
+        // SAFETY: valid handle; `out` holds size*size u32 = the byte count passed; bitmaps freed here.
+        unsafe {
+            GetIconInfo(icon.handle(), &mut info).expect("info");
+            let n = GetBitmapBits(
+                info.hbmColor,
+                (out.len() * 4) as i32,
+                out.as_mut_ptr().cast(),
+            );
+            let _ = DeleteObject(info.hbmMask.into());
+            let _ = DeleteObject(info.hbmColor.into());
+            assert_eq!(n as usize, out.len() * 4);
+        }
+        out
+    }
+
     #[test]
     fn fr_7_ac6_charging_change_redraws_same_text() {
         let _g = render::gdi_lock();
@@ -754,6 +775,9 @@ mod tests {
                 .expect("update");
             let slot = &state.slots[Metric::Cpu as usize];
             assert_eq!(slot.charging, charging);
+            let style = state.style;
+            let want = render::pixels("40", style.size, style.slot_color(charging)).expect("px");
+            assert_eq!(icon_pixels(&slot.icon, style.size), want);
             if slot.icon.handle() != before {
                 redraws += 1;
             }
@@ -778,8 +802,10 @@ mod tests {
         let slot = &state.slots[Metric::Cpu as usize];
         assert!(slot.charging);
         assert_ne!(slot.icon.handle(), before);
-        assert_eq!(state.style.slot_color(true), other.charge_color);
-        assert_eq!(state.style.slot_color(false), other.color);
+        let want = render::pixels("40", other.size, other.charge_color).expect("px");
+        assert_eq!(icon_pixels(&slot.icon, other.size), want);
+        let plain = render::pixels("40", other.size, other.color).expect("px");
+        assert_ne!(want, plain);
     }
 
     #[test]

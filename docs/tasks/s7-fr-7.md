@@ -127,12 +127,11 @@ Two MRs, each under ~450 changed lines:
 ### S7-T5 – Per-slot charging colour (green on the dock)
 - **Files**: `src/theme.rs`, `src/app.rs`.
 - **What**:
-  - `theme::charge_color(light: Option<u32>) -> u32` – green for the dark panel (RGB `6C CB 5F`) and a darker green for the light panel (RGB `0F 7B 0F`) (Q1); `const`s in `theme.rs` until stage 8. A pure `rgb_to_colorref(r, g, b) -> u32` builds the GDI `COLORREF` (`0x00BBGGRR`); the constants are written as RGB triples, not as pre-swapped hex.
+  - `theme::charge_color(light: Option<u32>) -> u32` – green for the dark panel (RGB `6C CB 5F`) and a darker green for the light panel (RGB `0F 7B 0F`) (Q1); `const`s in `theme.rs` until stage 8. Colours are `0xRRGGBB` (ARGB DIB, like `text_color`), not `COLORREF` (see decisions.md).
   - `Style` gains `charge_color: u32` (filled in `current_style`); `Slot` gains `charging: bool` (false for all existing slots).
   - `State::update_colored_to(metric, text, tip, charging, apply)`: redraw when text **or** `charging` changed, using `charge_color` when `charging`; `update_to` delegates with `charging: false` (existing callers unchanged). `render_all` (and so `restyle_to`, `readd`) draws each slot with its own colour.
 - **Tests (unit, `gdi_lock`)**:
-  - `fr_7_ac6_rgb_to_colorref` (in `theme.rs`) – `(0x6C, 0xCB, 0x5F)` -> `0x005FCB6C`, `(0x0F, 0x7B, 0x0F)` -> `0x000F7B0F`, `(1, 2, 3)` -> `0x00030201`.
-  - `fr_7_ac6_charge_color_from_theme` (in `theme.rs`) – dark, light, unknown (= dark) give the Q1 values as `COLORREF`; both differ from `text_color` of the same theme.
+  - `fr_7_ac6_charge_color_from_theme` (in `theme.rs`) – dark, light, unknown (= dark) give the Q1 values as `0xRRGGBB`; both differ from `text_color` of the same theme.
   - `fr_7_ac6_charging_change_redraws_same_text` – on the CPU slot (any slot, mouse slot comes in T6): «40» normal -> «40» charging -> «40» normal: 3 redraws incl. the first, `apply` each time; the pixels of the charging icon carry `charge_color` (via `render::pixels` on the same text, compare RGB of a lit pixel or check the icon handle changed and the slot flag).
   - `fr_7_ac6_restyle_keeps_charging_colour` – a charging slot restyled to another theme is drawn with the new `charge_color`.
   - Existing `fr_2_ac5_*`, `fr_4_ac3_*`, `fr_6_*` unchanged and green (no slot charging by default).
@@ -216,7 +215,7 @@ Two MRs, each under ~450 changed lines:
 
 Resolved by the user:
 
-- Q1 (green): RGB `6C CB 5F` on the dark theme, `0F 7B 0F` on the light theme; converted to `COLORREF` (`0x00BBGGRR`) by a pure, unit-tested function (S7-T5).
+- Q1 (green): RGB `6C CB 5F` on the dark theme, `0F 7B 0F` on the light theme; stored as `0xRRGGBB` (S7-T5; not `COLORREF`, see decisions.md).
 - Q2 (texts): «Мышь: –» = no dongle / read error; «Мышь: спит» = byte 1 == 0; a sleeping mouse on the dock shows «–» in the normal colour (S7-T6).
 - Q3 (menu): no «Мышь» menu checkbox; id 5 appended.
 - Q4 (absent at start): icon hidden, one INFO log line (once), the thread keeps searching every 60 s because the dongle is removable, unlike the GPU (S7-T4/T6/T7).
