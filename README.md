@@ -35,7 +35,7 @@ Windows hides new tray icons in the overflow flyout by default.
 
 ## Files
 
-- Config: `%APPDATA%\traypulse\config.toml`, created after the first menu change. Keys: `poll_interval_ms`, `gpu_interval_s`, `mouse_interval_s`, `timer_minutes`, and the `[icons]` table with `cpu` and `ram`. Out-of-range values are clamped; a corrupt file is renamed to `config.toml.bad` and defaults are used.
+- Config: `%APPDATA%\traypulse\config.toml`, created the first time you show or hide the CPU or RAM icon in the menu (or create it by hand). Keys: `poll_interval_ms`, `gpu_interval_s`, `mouse_interval_s`, `timer_minutes`, and the `[icons]` table with `cpu` and `ram`. Out-of-range values are clamped; a corrupt file is renamed to `config.toml.bad` and defaults are used.
 - Log: `%LOCALAPPDATA%\traypulse\traypulse.log`.
 
 Nothing leaves the machine.

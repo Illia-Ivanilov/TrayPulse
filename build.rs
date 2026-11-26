@@ -39,13 +39,14 @@ fn main() {
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
         let version = format!(
             "{}.{}.{}",
-            std::env::var("CARGO_PKG_VERSION_MAJOR").unwrap_or_default(),
-            std::env::var("CARGO_PKG_VERSION_MINOR").unwrap_or_default(),
-            std::env::var("CARGO_PKG_VERSION_PATCH").unwrap_or_default(),
+            env!("CARGO_PKG_VERSION_MAJOR"),
+            env!("CARGO_PKG_VERSION_MINOR"),
+            env!("CARGO_PKG_VERSION_PATCH"),
         );
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/app.ico")
             .set("FileDescription", "TrayPulse")
+            .set("ProductName", "TrayPulse")
             .set_manifest(&MANIFEST.replace("@VERSION@", &version));
         if let Err(e) = res.compile() {
             panic!("unable to embed resources: {e}");

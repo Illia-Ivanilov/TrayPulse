@@ -36,7 +36,7 @@ impl Drop for Image {
 #[test]
 fn fr_9_ac1_exe_has_icon() {
     let img = Image::open();
-    // SAFETY: valid module handle; resource name 1 is the first group icon id rc.exe assigns.
+    // SAFETY: valid module handle; resource id 1 is the icon winresource set_icon writes (`1 ICON`).
     let found = unsafe { FindResourceW(Some(img.0), PCWSTR(1 as _), RT_GROUP_ICON) };
     assert!(!found.is_invalid(), "no RT_GROUP_ICON resource");
 }
@@ -44,10 +44,11 @@ fn fr_9_ac1_exe_has_icon() {
 #[test]
 fn fr_9_ac1_version_matches_cargo() {
     let path = HSTRING::from(EXE);
+    // SAFETY: path is NUL-terminated.
+    let size = unsafe { GetFileVersionInfoSizeW(&path, None) };
+    assert!(size > 0, "no version resource");
     // SAFETY: path is NUL-terminated; buffer is sized by the preceding size query.
     let block = unsafe {
-        let size = GetFileVersionInfoSizeW(&path, None);
-        assert!(size > 0, "no version resource");
         let mut buf = vec![0u8; size as usize];
         GetFileVersionInfoW(&path, None, size, buf.as_mut_ptr().cast()).expect("read version");
         buf
@@ -64,13 +65,19 @@ fn fr_9_ac1_version_matches_cargo() {
     let (p, _) = query(r"\");
     // SAFETY: "\\" yields a VS_FIXEDFILEINFO inside block (maybe unaligned).
     let fixed = unsafe { p.cast::<VS_FIXEDFILEINFO>().read_unaligned() };
-    let part = |name: &str| -> u32 { std::env::var(name).expect(name).parse().expect(name) };
-    assert_eq!(fixed.dwFileVersionMS >> 16, part("CARGO_PKG_VERSION_MAJOR"));
+    let part = |s: &str| -> u32 { s.parse().expect("numeric version part") };
+    assert_eq!(
+        fixed.dwFileVersionMS >> 16,
+        part(env!("CARGO_PKG_VERSION_MAJOR"))
+    );
     assert_eq!(
         fixed.dwFileVersionMS & 0xFFFF,
-        part("CARGO_PKG_VERSION_MINOR")
+        part(env!("CARGO_PKG_VERSION_MINOR"))
     );
-    assert_eq!(fixed.dwFileVersionLS >> 16, part("CARGO_PKG_VERSION_PATCH"));
+    assert_eq!(
+        fixed.dwFileVersionLS >> 16,
+        part(env!("CARGO_PKG_VERSION_PATCH"))
+    );
 
     // First (language, codepage) pair names the string table.
     let (p, _) = query(r"\VarFileInfo\Translation");

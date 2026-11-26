@@ -24,9 +24,9 @@ One branch `feat/fr-9-release`, one MR, estimated ~250–350 changed lines (most
 ## Tasks
 
 ### S9-T1 – Exe icon asset (depends on Q2)
-- **Files**: `assets/app.ico` (new, binary). If Q2 = (a): also `examples/dump_icons.rs` (writes the `.ico`), `docs/decisions.md`.
-- **What**: one multi-size `.ico` (16, 24, 32, 48, 256 px) committed under `assets/`. With Q2 (a) the existing renderer draws a fixed glyph and `dump_icons` writes the ICO file once; the generated file is committed, the build never regenerates it.
-- **Tests**: Q2 (a): unit test in the example (or `render.rs` helper test) that the ICO header lists the five sizes and each entry offset/size lies inside the file. Q2 (b)/(c): none; the file is checked by S9-T2's test and by hand.
+- **Files**: `assets/app.ico` (new, binary). If Q2 = (a): also `examples/make_ico.rs` (writes the `.ico`), `docs/decisions.md`.
+- **What**: one multi-size `.ico` (16, 20, 24, 32, 48, 256 px: six sizes) committed under `assets/`. With Q2 (a) the existing renderer draws a fixed glyph and `make_ico` writes the ICO file once; the generated file is committed, the build never regenerates it.
+- **Tests**: Q2 (a): unit test in the example (or `render.rs` helper test) that the ICO header lists the six sizes and each entry offset/size lies inside the file. Q2 (b)/(c): none; the file is checked by S9-T2's test and by hand.
 - **Done**: file committed; check command green; user looked at the icon in Explorer (check by hand).
 - **Covers**: FR-9 AC1 (asset part).
 - **Depends on**: Q2.
@@ -90,7 +90,7 @@ Windows Sandbox, release exe (FR-9 AC4, NFR-3, deferred FR-6 AC1/AC5):
 - [ ] No adapter with a temperature in Sandbox: no GPU icon, no dialog, exactly one INFO line about the disabled GPU source in `%LOCALAPPDATA%\traypulse\traypulse.log` (FR-6 AC1, AC5; skipped at stage 6).
 - [ ] No dongle in Sandbox: no mouse icon, one INFO line (FR-7 AC6).
 - [ ] CPU, RAM, timer icons work; menu opens; «Автозапуск» toggles the `Run` value; «Выход» removes all icons.
-- [ ] `config.toml` is created in the Sandbox `%APPDATA%` after a menu change.
+- [ ] `config.toml` is created in the Sandbox `%APPDATA%` the first time the CPU or RAM icon is shown or hidden in the menu.
 
 One-hour measurement, release exe, real PC with GPU and dongle (NFR-1, NFR-2; deferred S6-T6, S7-T8, S8-T8):
 - [ ] After one hour: Private Bytes ≤ 10 MB, idle CPU < 0.5 % (Process Explorer or `Get-Process traypulse` `PrivateMemorySize64` and CPU delta), handle count and GDI objects flat (Task Manager columns); numbers in `docs/decisions.md`. One run covers stages 6, 7 and 8 because the release exe contains all sources; record it against each.
