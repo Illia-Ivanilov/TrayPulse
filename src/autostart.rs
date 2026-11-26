@@ -1,8 +1,7 @@
 //! Autostart through the per-user `Run` registry key (FR-8 AC4).
-//! Not wired to the menu until S8-T8.
-#![allow(dead_code)]
 
 use crate::error::Error;
+use crate::log;
 use windows_registry::CURRENT_USER;
 
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -77,6 +76,34 @@ pub fn set_enabled(key: &dyn RunKey, exe: &str, on: bool) -> Result<(), Error> {
     }
 }
 
+/// Flips the real state (re-read, not a menu snapshot); returns the new state.
+pub fn toggle(key: &dyn RunKey, exe: &str) -> Result<bool, Error> {
+    let on = !is_enabled(key, exe)?;
+    set_enabled(key, exe, on)?;
+    Ok(on)
+}
+
+fn exe_path() -> Result<String, Error> {
+    Ok(std::env::current_exe()?.to_string_lossy().into_owned())
+}
+
+/// Checkbox state for the menu: the real registry; an error is logged and shows unchecked.
+pub fn menu_checked() -> bool {
+    exe_path()
+        .and_then(|e| is_enabled(&HkcuRun, &e))
+        .unwrap_or_else(|e| {
+            log::log("ERROR", &e.to_string());
+            false
+        })
+}
+
+/// Menu command: toggles the real `Run` value; an error is only logged.
+pub fn toggle_from_menu() {
+    if let Err(e) = exe_path().and_then(|e| toggle(&HkcuRun, &e)) {
+        log::log("ERROR", &e.to_string());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +174,18 @@ mod tests {
         assert!(!is_enabled(&f, EXE).expect("ok"));
         set_enabled(&f, EXE, true).expect("ok");
         assert_eq!(f.get().expect("ok"), Some(run_value(EXE)));
+    }
+
+    #[test]
+    fn fr_8_ac4_toggle_reads_registry_not_snapshot() {
+        let f = Fake::default();
+        assert!(!is_enabled(&f, EXE).expect("ok")); // menu snapshot: unchecked
+        f.set(&run_value(EXE)).expect("ok"); // changed after the menu opened
+        assert!(!toggle(&f, EXE).expect("ok"));
+        assert_eq!(f.get().expect("ok"), None);
+        assert!(toggle(&f, EXE).expect("ok"));
+        assert_eq!(f.get().expect("ok"), Some(run_value(EXE)));
+        assert!(toggle(&Failing, EXE).is_err());
     }
 
     #[test]

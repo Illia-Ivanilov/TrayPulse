@@ -152,7 +152,7 @@ unsafe extern "system" fn wnd_proc(
             }) else {
                 return LRESULT(0);
             };
-            let items = app::menu_items(vis, &minutes);
+            let items = app::menu_items(vis, &minutes, autostart::menu_checked());
             let items: Vec<_> = items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
             match tray::OwnedMenu::new(&items) {
                 Ok(menu) => tray::show_menu(hwnd, &menu, x, y),
@@ -191,6 +191,10 @@ unsafe extern "system" fn wnd_proc(
                 s.refresh_timer(hwnd);
                 arm_end_timer(s, hwnd);
             });
+            return LRESULT(0);
+        }
+        Some(Event::Command(MenuCommand::ToggleAutostart)) => {
+            autostart::toggle_from_menu();
             return LRESULT(0);
         }
         Some(Event::Command(MenuCommand::Exit)) => {

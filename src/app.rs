@@ -59,6 +59,7 @@ pub enum MenuCommand {
     Exit,
     ToggleCpu,
     ToggleRam,
+    ToggleAutostart,
     Stopwatch,
     Reset,
     /// Index into `config.timer_minutes`.
@@ -66,12 +67,13 @@ pub enum MenuCommand {
 }
 
 impl MenuCommand {
-    const FIXED: [MenuCommand; 5] = [
+    const FIXED: [MenuCommand; 6] = [
         MenuCommand::Exit,
         MenuCommand::ToggleCpu,
         MenuCommand::ToggleRam,
         MenuCommand::Stopwatch,
         MenuCommand::Reset,
+        MenuCommand::ToggleAutostart,
     ];
 
     pub const fn id(self) -> u16 {
@@ -81,6 +83,7 @@ impl MenuCommand {
             MenuCommand::ToggleRam => 3,
             MenuCommand::Stopwatch => 4,
             MenuCommand::Reset => 5,
+            MenuCommand::ToggleAutostart => 6,
             MenuCommand::Countdown(i) => COUNTDOWN_BASE + i as u16,
         }
     }
@@ -95,7 +98,11 @@ impl MenuCommand {
 }
 
 /// Menu entries `(command id, text, checked)`; id 0 is a separator.
-pub fn menu_items(visible: [bool; 5], minutes: &[u32]) -> Vec<(u16, String, bool)> {
+pub fn menu_items(
+    visible: [bool; 5],
+    minutes: &[u32],
+    autostart: bool,
+) -> Vec<(u16, String, bool)> {
     let mut items = vec![(
         MenuCommand::Stopwatch.id(),
         text::MENU_STOPWATCH.into(),
@@ -119,6 +126,11 @@ pub fn menu_items(visible: [bool; 5], minutes: &[u32]) -> Vec<(u16, String, bool
         MenuCommand::ToggleRam.id(),
         text::MENU_RAM.into(),
         visible[Metric::Ram as usize],
+    ));
+    items.push((
+        MenuCommand::ToggleAutostart.id(),
+        text::MENU_AUTOSTART.into(),
+        autostart,
     ));
     items.push((0, String::new(), false));
     items.push((MenuCommand::Exit.id(), text::MENU_EXIT.into(), false));
@@ -935,6 +947,7 @@ mod tests {
             MenuCommand::ToggleRam,
             MenuCommand::Stopwatch,
             MenuCommand::Reset,
+            MenuCommand::ToggleAutostart,
         ];
         all.extend((0..config::MAX_TIMERS as u8).map(MenuCommand::Countdown));
         for c in &all {
@@ -959,7 +972,7 @@ mod tests {
     #[test]
     fn fr_5_ac4_menu_items_order() {
         let minutes = Config::default().timer_minutes;
-        let items = menu_items([true, false, true, true, true], &minutes);
+        let items = menu_items([true, false, true, true, true], &minutes, true);
         let shape: Vec<(u16, &str, bool)> =
             items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
         let mut expected = vec![(4, "Секундомер", false)];
@@ -972,6 +985,7 @@ mod tests {
             (0, "", false),
             (2, "CPU", true),
             (3, "RAM", false),
+            (6, "Автозапуск", true),
             (0, "", false),
             (1, "Выход", false),
         ]);
@@ -980,7 +994,7 @@ mod tests {
 
     #[test]
     fn fr_8_ac1_custom_timer_list_in_menu() {
-        let items = menu_items([true; 5], &[3, 90]);
+        let items = menu_items([true; 5], &[3, 90], false);
         let timers: Vec<_> = items
             .iter()
             .filter(|(i, _, _)| (100..110).contains(i))

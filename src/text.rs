@@ -8,6 +8,7 @@ pub const MENU_EXIT: &str = "Выход";
 /// Context menu check items (spec wording).
 pub const MENU_CPU: &str = "CPU";
 pub const MENU_RAM: &str = "RAM";
+pub const MENU_AUTOSTART: &str = "Автозапуск";
 
 /// Timer items of the context menu.
 pub const MENU_STOPWATCH: &str = "Секундомер";
