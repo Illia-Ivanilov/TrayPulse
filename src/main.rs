@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+#[cfg_attr(not(test), allow(dead_code))]
+mod config;
 mod error;
 mod log;
 mod render;

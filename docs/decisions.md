@@ -49,3 +49,4 @@ One line each: date – decision – reason.
 2026-11-26 – Config (stage 8, Q1): menu checkboxes only for CPU and RAM; GPU, mouse, timer have none (SPEC §3 updated); S8-T6 dropped.
 2026-11-26 – Config (stage 8, Q2): `gpu_interval_s` (2, 1-60) and `mouse_interval_s` (60, 10-600) live in config.toml; out of range is clamped with one WARN line; colours and `GPU_RETRY` stay in code.
 2026-11-26 – Autostart (stage 8, Q4/Q5): enabled = HKCU Run value, unquoted, equals the current exe path case-insensitively; menu text «Автозапуск».
+2026-11-26 – Config (stage 8): clamp bounds are consts in `config.rs`: poll 500-10000 ms, gpu 1-60 s, mouse 10-600 s, timers 1-999 min, at most 10, empty list -> defaults; wrong-typed value = corrupt file; unknown keys ignored.
