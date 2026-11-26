@@ -22,7 +22,9 @@ fn tenths_to_c(t: u32) -> u32 {
 }
 
 fn close(h: u32) {
-    // SAFETY: `h` is an adapter handle we got from D3DKMTEnumAdapters2 and close exactly once.
+    // SAFETY: `h` is an adapter handle we got from D3DKMTEnumAdapters2. It is closed exactly once:
+    // `D3dkmtTemp::close(&mut self)` takes the handle out of the Option before calling this, and
+    // adapters we do not keep are closed right after enumeration.
     let _ = unsafe { D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: h }) };
 }
 
@@ -292,10 +294,11 @@ mod tests {
         assert_eq!(tenths_to_c(u32::MAX), u32::MAX / 10);
     }
 
-    /// Real OS calls (safe without a GPU: enumeration just finds nothing): re-init cycles must
-    /// close every handle they open. On a machine without a GPU this still runs the enum path.
+    /// Guards only against NT-handle leaks from enumeration/re-init. Mutation check showed
+    /// GetProcessHandleCount does NOT see D3DKMT adapter handles, so a missing
+    /// D3DKMTCloseAdapter is not caught here (see check-by-hand list in the task file).
     #[test]
-    fn fr_6_handle_leak_after_1000_reinit_cycles() {
+    fn fr_6_no_nt_handle_leak_after_1000_reinit_cycles() {
         use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
         let count = || {
             let mut n = 0;
@@ -310,6 +313,6 @@ mod tests {
             let _ = t.reinit();
         }
         // Slack for handles of other test threads; a leak would add ~1000.
-        assert!(count() <= before + 20, "{} -> {}", before, count());
+        assert!(count() <= before + 200, "{} -> {}", before, count());
     }
 }

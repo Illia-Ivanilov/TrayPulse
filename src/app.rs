@@ -856,10 +856,7 @@ mod tests {
 
     impl crate::sources::gpu::GpuTemp for FakeGpu {
         fn read(&mut self) -> Result<u32, Error> {
-            self.0
-                .pop_front()
-                .flatten()
-                .ok_or(crate::error::Error::Gpu("fake"))
+            self.0.pop_front().flatten().ok_or(Error::Gpu("fake"))
         }
         fn reinit(&mut self) -> Result<(), Error> {
             Ok(())
