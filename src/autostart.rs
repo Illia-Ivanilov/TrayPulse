@@ -2,6 +2,7 @@
 
 use crate::error::Error;
 use crate::log;
+use std::path::Path;
 use windows_registry::CURRENT_USER;
 
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -40,7 +41,6 @@ impl RunKey for HkcuRun {
         let rm = || {
             CURRENT_USER
                 .options()
-                .read()
                 .write()
                 .open(RUN_KEY)?
                 .remove_value(RUN_VALUE)
@@ -50,8 +50,11 @@ impl RunKey for HkcuRun {
 }
 
 /// The command stored in the `Run` value: the quoted exe path.
-pub fn run_value(exe: &str) -> String {
-    format!("\"{exe}\"")
+pub fn run_value(exe: &Path) -> Result<String, Error> {
+    let exe = exe
+        .to_str()
+        .ok_or(Error::Config("exe path is not valid UTF-8"))?;
+    Ok(format!("\"{exe}\""))
 }
 
 /// True when `value`, unquoted, equals `exe` case-insensitively (Q4).
@@ -61,7 +64,7 @@ pub fn points_to(value: &str, exe: &str) -> bool {
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
         .unwrap_or(v);
-    !v.is_empty() && v.eq_ignore_ascii_case(exe)
+    !v.is_empty() && v.to_lowercase() == exe.to_lowercase()
 }
 
 pub fn is_enabled(key: &dyn RunKey, exe: &str) -> Result<bool, Error> {
@@ -70,7 +73,7 @@ pub fn is_enabled(key: &dyn RunKey, exe: &str) -> Result<bool, Error> {
 
 pub fn set_enabled(key: &dyn RunKey, exe: &str, on: bool) -> Result<(), Error> {
     if on {
-        key.set(&run_value(exe))
+        key.set(&run_value(Path::new(exe))?)
     } else {
         key.remove()
     }
@@ -84,7 +87,9 @@ pub fn toggle(key: &dyn RunKey, exe: &str) -> Result<bool, Error> {
 }
 
 fn exe_path() -> Result<String, Error> {
-    Ok(std::env::current_exe()?.to_string_lossy().into_owned())
+    let exe = std::env::current_exe()?;
+    run_value(&exe)?; // rejects a non-UTF-8 path
+    Ok(exe.to_string_lossy().into_owned())
 }
 
 /// Checkbox state for the menu: the real registry; an error is logged and shows unchecked.
@@ -92,7 +97,7 @@ pub fn menu_checked() -> bool {
     exe_path()
         .and_then(|e| is_enabled(&HkcuRun, &e))
         .unwrap_or_else(|e| {
-            log::log("ERROR", &e.to_string());
+            log::log("ERROR", &format!("autostart: {e}"));
             false
         })
 }
@@ -100,7 +105,7 @@ pub fn menu_checked() -> bool {
 /// Menu command: toggles the real `Run` value; an error is only logged.
 pub fn toggle_from_menu() {
     if let Err(e) = exe_path().and_then(|e| toggle(&HkcuRun, &e)) {
-        log::log("ERROR", &e.to_string());
+        log::log("ERROR", &format!("autostart: {e}"));
     }
 }
 
@@ -110,6 +115,10 @@ mod tests {
     use std::cell::RefCell;
 
     const EXE: &str = r"C:\Program Files\tp\traypulse.exe";
+
+    fn rv(exe: &str) -> String {
+        run_value(Path::new(exe)).expect("utf8")
+    }
 
     #[derive(Default)]
     struct Fake(RefCell<Option<String>>);
@@ -144,16 +153,32 @@ mod tests {
 
     #[test]
     fn fr_8_ac4_run_value_is_quoted() {
-        assert_eq!(run_value(EXE), format!("\"{EXE}\""));
+        assert_eq!(rv(EXE), format!("\"{EXE}\""));
     }
 
     #[test]
     fn fr_8_ac4_points_to() {
-        assert!(points_to(&run_value(EXE), EXE));
-        assert!(points_to(&run_value(EXE).to_uppercase(), EXE));
+        assert!(points_to(&rv(EXE), EXE));
+        assert!(points_to(&rv(EXE).to_uppercase(), EXE));
         assert!(points_to(EXE, EXE));
         assert!(!points_to(r"C:\other\traypulse.exe", EXE));
         assert!(!points_to("", EXE));
+    }
+
+    #[test]
+    fn fr_8_ac4_points_to_cyrillic_case() {
+        assert!(points_to(
+            r#""C:\Users\ИВАН\traypulse.exe""#,
+            r"C:\Users\иван\traypulse.exe"
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fr_8_ac4_run_value_rejects_non_utf8() {
+        use std::os::windows::ffi::OsStringExt;
+        let bad = std::ffi::OsString::from_wide(&[0x43, 0xD800]);
+        assert!(run_value(Path::new(&bad)).is_err());
     }
 
     #[test]
@@ -161,7 +186,7 @@ mod tests {
         let f = Fake::default();
         assert!(!is_enabled(&f, EXE).expect("ok"));
         set_enabled(&f, EXE, true).expect("ok");
-        assert_eq!(f.get().expect("ok"), Some(run_value(EXE)));
+        assert_eq!(f.get().expect("ok"), Some(rv(EXE)));
         assert!(is_enabled(&f, EXE).expect("ok"));
         set_enabled(&f, EXE, false).expect("ok");
         assert_eq!(f.get().expect("ok"), None);
@@ -170,21 +195,21 @@ mod tests {
     #[test]
     fn fr_8_ac4_stale_path_shows_disabled_and_is_overwritten() {
         let f = Fake::default();
-        f.set(&run_value(r"C:\old\traypulse.exe")).expect("ok");
+        f.set(&rv(r"C:\old\traypulse.exe")).expect("ok");
         assert!(!is_enabled(&f, EXE).expect("ok"));
         set_enabled(&f, EXE, true).expect("ok");
-        assert_eq!(f.get().expect("ok"), Some(run_value(EXE)));
+        assert_eq!(f.get().expect("ok"), Some(rv(EXE)));
     }
 
     #[test]
     fn fr_8_ac4_toggle_reads_registry_not_snapshot() {
         let f = Fake::default();
         assert!(!is_enabled(&f, EXE).expect("ok")); // menu snapshot: unchecked
-        f.set(&run_value(EXE)).expect("ok"); // changed after the menu opened
+        f.set(&rv(EXE)).expect("ok"); // changed after the menu opened
         assert!(!toggle(&f, EXE).expect("ok"));
         assert_eq!(f.get().expect("ok"), None);
         assert!(toggle(&f, EXE).expect("ok"));
-        assert_eq!(f.get().expect("ok"), Some(run_value(EXE)));
+        assert_eq!(f.get().expect("ok"), Some(rv(EXE)));
         assert!(toggle(&Failing, EXE).is_err());
     }
 
