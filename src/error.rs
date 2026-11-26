@@ -6,6 +6,9 @@ pub enum Error {
     Windows(windows::core::Error),
     /// GPU source problem that is not an OS status.
     Gpu(&'static str),
+    /// Mouse dongle problem that is not an OS status.
+    #[cfg_attr(not(test), allow(dead_code))] // until S7-T7
+    Mouse(&'static str),
 }
 
 impl fmt::Display for Error {
@@ -13,6 +16,7 @@ impl fmt::Display for Error {
         match self {
             Error::Windows(e) => write!(f, "windows error: {e}"),
             Error::Gpu(e) => write!(f, "gpu error: {e}"),
+            Error::Mouse(e) => write!(f, "mouse error: {e}"),
         }
     }
 }
@@ -32,5 +36,10 @@ mod tests {
     #[test]
     fn fr_6_gpu_error_display() {
         assert_eq!(Error::Gpu("x").to_string(), "gpu error: x");
+    }
+
+    #[test]
+    fn fr_7_mouse_error_display() {
+        assert_eq!(Error::Mouse("x").to_string(), "mouse error: x");
     }
 }
