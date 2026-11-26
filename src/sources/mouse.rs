@@ -2,9 +2,6 @@
 //! parser, message codec and the source trait. Around them: the HID wrapper
 //! (find, open, GET 0x05, overlapped read) and the thread loop `run`.
 
-// Nothing calls this module until the thread is wired in (S7-T7).
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::time::Duration;
 
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
@@ -23,7 +20,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile,
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
-use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects};
+use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
 use windows::core::PCWSTR;
 
 use crate::error::Error;
@@ -291,7 +288,7 @@ impl Drop for Open {
 }
 
 pub struct HidDongle {
-    /// Stop event, owned by the main thread's `MouseThread` (S7-T7).
+    /// Stop event, owned by `MouseThread`.
     stop: HANDLE,
     dev: Option<Open>,
 }
@@ -463,6 +460,45 @@ pub fn run(
     }
 }
 
+/// The source thread. `Drop` signals the stop event and joins; the thread cancels its pending
+/// read itself (`Drop for Open`), so there is no timeout: the wait wakes on the event at once.
+pub struct MouseThread {
+    stop: OwnedHandle,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MouseThread {
+    pub fn spawn(post: impl FnMut(Update) + Send + 'static) -> Result<MouseThread, Error> {
+        // SAFETY: no security attributes, unnamed manual-reset event; owned right away.
+        let stop = OwnedHandle(unsafe { CreateEventW(None, true, false, PCWSTR::null()) }?);
+        // HANDLE is not Send: pass the raw value. The event outlives the thread (Drop joins first).
+        let raw = stop.0.0 as isize;
+        let join = std::thread::Builder::new()
+            .name("mouse".into())
+            .spawn(move || {
+                let mut dongle = HidDongle::new(HANDLE(raw as _));
+                run(&mut dongle, MOUSE_INTERVAL, post, |e| {
+                    crate::log::log("ERROR", &e.to_string());
+                });
+            })
+            .map_err(|_| Error::Mouse("cannot start the thread"))?;
+        Ok(MouseThread {
+            stop,
+            join: Some(join),
+        })
+    }
+}
+
+impl Drop for MouseThread {
+    fn drop(&mut self) {
+        // SAFETY: `stop` is a live event owned by this value.
+        let _ = unsafe { SetEvent(self.stop.0) };
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
+    }
+}
+
 fn fail(
     src: &mut dyn MouseSource,
     e: &Error,
@@ -591,6 +627,21 @@ mod tests {
         // SAFETY: live event.
         unsafe { SetEvent(stop.0) }.expect("set");
         assert!(matches!(d.wait(Duration::from_secs(5)), Ok(Wait::Stop)));
+    }
+
+    #[test]
+    fn fr_7_ac5_thread_stops_and_joins() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t = MouseThread::spawn(move |u| {
+            let _ = tx.send(u);
+        })
+        .expect("spawn");
+        let start = std::time::Instant::now();
+        drop(t);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        // The thread is gone: the channel is closed, whatever it posted is drained.
+        while rx.try_recv().is_ok() {}
+        assert!(rx.recv().is_err());
     }
 
     #[test]

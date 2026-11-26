@@ -347,8 +347,6 @@ impl State {
         }
     }
 
-    // Called from the window procedure in S7-T7.
-    #[cfg_attr(not(test), allow(dead_code))]
     /// Shows a mouse update. `Absent` changes nothing. The icon stays hidden until the first
     /// other update (`Lost` included: the dongle exists, docs/decisions.md); returns `true` when
     /// the slot has just become visible and the caller must add the tray icon.
