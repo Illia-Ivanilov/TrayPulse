@@ -7,7 +7,7 @@ pub enum Error {
     /// GPU source problem that is not an OS status.
     Gpu(&'static str),
     /// Mouse dongle problem that is not an OS status.
-    #[cfg_attr(not(test), allow(dead_code))] // until S7-T2
+    #[cfg_attr(not(test), allow(dead_code))] // until S7-T7
     Mouse(&'static str),
 }
 

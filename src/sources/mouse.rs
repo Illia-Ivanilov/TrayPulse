@@ -1,8 +1,9 @@
 //! Mouse battery through the 2.4 GHz dongle (FR-7). Pure parts: report 4
-//! parser, message codec and the source trait the thread loop runs over.
+//! parser, message codec and the source trait. Around them: the HID wrapper
+//! (find, open, GET 0x05, overlapped read) and the thread loop `run`.
 
 // Nothing calls this module until the thread is wired in (S7-T7).
-#![allow(dead_code)]
+#![cfg_attr(not(test), allow(dead_code))]
 
 use std::time::Duration;
 
@@ -352,8 +353,7 @@ impl MouseSource for HidDongle {
 
     fn request(&mut self) -> Result<(), Error> {
         let d = self.dev.as_ref().ok_or(Error::Mouse("source is closed"))?;
-        let mut b = vec![0u8; d.feature_len.max(1)];
-        b[0] = FEATURE_POLL;
+        let mut b = feature_request(d.feature_len);
         // SAFETY: `feature` is an open HID handle; `b` is `feature_len` bytes as the caps say.
         if !unsafe { HidD_GetFeature(d.feature.0, b.as_mut_ptr().cast(), b.len() as u32) } {
             return Err(windows::core::Error::from_thread().into());
@@ -402,6 +402,13 @@ impl MouseSource for HidDongle {
     }
 }
 
+/// GET 0x05 buffer: `feature_len` bytes (at least one), byte 0 is the report id.
+fn feature_request(feature_len: usize) -> Vec<u8> {
+    let mut b = vec![0u8; feature_len.max(1)];
+    b[0] = FEATURE_POLL;
+    b
+}
+
 /// Thread loop: report 4 pushes, GET 0x05 on every wait timeout, re-search while closed.
 /// `Absent` is posted once if the first open fails; `Lost` and `log_error` once per
 /// failure streak (a streak ends with the next parsed report).
@@ -432,6 +439,8 @@ pub fn run(
                 return;
             }
             Ok(Wait::Report(r)) => {
+                // The 60 s timer restarts on any completed read, foreign ids included
+                // (Q5: after the last report 4; the impact is negligible).
                 if let (true, Some(s)) = (open, parse_report4(&r)) {
                     quiet = false;
                     post(Update::State(s));
@@ -447,6 +456,7 @@ pub fn run(
             Err(e) => {
                 // A closed source can only time out or stop; do not spin on a broken wait.
                 log_error(&e);
+                post(Update::Lost);
                 return;
             }
         }
@@ -709,7 +719,7 @@ mod tests {
         Ok(Wait::Report(r))
     }
 
-    const IV: Duration = Duration::from_secs(60);
+    const IV: Duration = MOUSE_INTERVAL;
 
     /// Runs the loop; returns the posts and the number of `log_error` calls.
     fn go(f: &mut Fake) -> (Vec<Update>, usize) {
@@ -811,7 +821,15 @@ mod tests {
             .position(|c| *c == "close")
             .expect("close called");
         let err_wait = 3; // open, request, wait(report), wait(err)
-        assert!(first_close >= err_wait);
+        assert_eq!(first_close, err_wait + 1);
+        assert!(f.timeouts.iter().all(|t| *t == IV));
+    }
+
+    #[test]
+    fn fr_7_ac3_feature_request_buffer() {
+        let b = feature_request(31);
+        assert_eq!((b.len(), b[0]), (31, 0x05));
+        assert_eq!(feature_request(0), vec![0x05]);
     }
 
     #[test]
