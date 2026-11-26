@@ -1,7 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-#[cfg_attr(not(test), allow(dead_code))]
 mod config;
 mod error;
 mod log;
@@ -142,13 +141,17 @@ unsafe extern "system" fn wnd_proc(
         }
         Some(Event::ShowMenu { x, y }) => {
             // No state: re-entered during a Shell call; the user can right-click again.
-            let Some(vis) = STATE.with_borrow(|s| {
-                s.as_ref()
-                    .map(|s| Metric::ALL.map(|m| s.slots[m as usize].visible))
+            let Some((vis, minutes)) = STATE.with_borrow(|s| {
+                s.as_ref().map(|s| {
+                    (
+                        Metric::ALL.map(|m| s.slots[m as usize].visible),
+                        s.config.timer_minutes.clone(),
+                    )
+                })
             }) else {
                 return LRESULT(0);
             };
-            let items = app::menu_items(vis);
+            let items = app::menu_items(vis, &minutes);
             let items: Vec<_> = items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
             match tray::OwnedMenu::new(&items) {
                 Ok(menu) => tray::show_menu(hwnd, &menu, x, y),
@@ -162,17 +165,20 @@ unsafe extern "system" fn wnd_proc(
             } else {
                 Metric::Ram
             };
-            with_state(|s| match s.toggle(metric) {
-                Some(true) => {
-                    let slot = &mut s.slots[metric as usize];
+            with_state(|s| {
+                let Some(show) = s.toggle(metric) else { return };
+                if show {
+                    let slot = &s.slots[metric as usize];
                     if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
                         log::log("ERROR", &e.to_string());
                         // Stay hidden, so the remaining icons cannot be hidden into an empty tray.
-                        slot.visible = false;
+                        s.set_visible(metric, false);
+                        return;
                     }
+                } else {
+                    tray::delete(hwnd, s.slots[metric as usize].id);
                 }
-                Some(false) => tray::delete(hwnd, s.slots[metric as usize].id),
-                None => {}
+                s.save_config();
             });
             return LRESULT(0);
         }
@@ -195,9 +201,11 @@ unsafe extern "system" fn wnd_proc(
             return LRESULT(0);
         }
         Some(Event::Mouse(Update::Absent)) => {
+            let mut secs = 0;
+            with_state(|s| secs = s.config.mouse_interval_s);
             log::log(
                 "INFO",
-                "mouse source: dongle not found, searching every 60 s",
+                &format!("mouse source: dongle not found, searching every {secs} s"),
             );
             return LRESULT(0);
         }
@@ -273,13 +281,24 @@ fn run() -> Result<(), Error> {
     // SAFETY: static NUL-terminated name.
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     TASKBAR_CREATED.set(taskbar_created);
-    let mut state = State::new()?;
+    let path = config::default_path();
+    let config = match &path {
+        Some(p) => config::load(p, log::log),
+        None => {
+            log::log("INFO", "APPDATA is not set: default settings");
+            config::Config::default()
+        }
+    };
+    let poll_ms = config.poll_interval_ms;
+    let mouse_interval = config.mouse_interval();
+    let mut state = State::new(config)?;
+    state.config_path = path;
     // Once at start (FR-6 AC1): on failure the GPU icon stays hidden, no dialog, no retries
     // (only an adapter that worked before is re-initialised, inside `Gpu`).
     match gpu::D3dkmtTemp::open() {
         Ok(t) => state.set_gpu(gpu::Gpu::new(
             Box::new(t),
-            gpu::GPU_INTERVAL,
+            state.config.gpu_interval(),
             gpu::GPU_RETRY,
         )),
         Err(e) => log::log("INFO", &format!("gpu source disabled: {e}")),
@@ -292,14 +311,14 @@ fn run() -> Result<(), Error> {
     }
     STATE.set(Some(state));
     // SAFETY: our own window on this thread, no callback (WM_TIMER); dies with the window.
-    if unsafe { SetTimer(Some(hwnd), app::POLL_TIMER_ID, app::POLL_INTERVAL_MS, None) } == 0 {
+    if unsafe { SetTimer(Some(hwnd), app::POLL_TIMER_ID, poll_ms, None) } == 0 {
         // Not fatal: icons stay «–».
         log::log("ERROR", &windows::core::Error::from_thread().to_string());
     }
     // After `STATE` is set, so an early update is not reposted in a loop. Dropped after the
     // loop (window gone, late posts fail silently): sets the stop event and joins.
     let hwnd_raw = hwnd.0 as isize;
-    let _mouse = match MouseThread::spawn(move |u| {
+    let _mouse = match MouseThread::spawn(mouse_interval, move |u| {
         // SAFETY: plain post to our window handle; fails silently once it is destroyed.
         let _ = unsafe {
             PostMessageW(

@@ -32,8 +32,6 @@ pub const USAGE_PAGE: u16 = 0x000A;
 pub const USAGE: u16 = 0x00;
 pub const REPORT_BATTERY: u8 = 0x04;
 pub const FEATURE_POLL: u8 = 0x05;
-/// GET poll and re-search period (constant until stage 8).
-pub const MOUSE_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MouseState {
@@ -436,7 +434,7 @@ pub fn run(
                 return;
             }
             Ok(Wait::Report(r)) => {
-                // The 60 s timer restarts on any completed read, foreign ids included
+                // The wait timeout restarts on any completed read, foreign ids included
                 // (Q5: after the last report 4; the impact is negligible).
                 if let (true, Some(s)) = (open, parse_report4(&r)) {
                     quiet = false;
@@ -468,7 +466,11 @@ pub struct MouseThread {
 }
 
 impl MouseThread {
-    pub fn spawn(post: impl FnMut(Update) + Send + 'static) -> Result<MouseThread, Error> {
+    /// `interval`: GET poll and re-search period (config `mouse_interval_s`).
+    pub fn spawn(
+        interval: Duration,
+        post: impl FnMut(Update) + Send + 'static,
+    ) -> Result<MouseThread, Error> {
         // SAFETY: no security attributes, unnamed manual-reset event; owned right away.
         let stop = OwnedHandle(unsafe { CreateEventW(None, true, false, PCWSTR::null()) }?);
         // HANDLE is not Send: pass the raw value. The event outlives the thread (Drop joins first).
@@ -477,7 +479,7 @@ impl MouseThread {
             .name("mouse".into())
             .spawn(move || {
                 let mut dongle = HidDongle::new(HANDLE(raw as _));
-                run(&mut dongle, MOUSE_INTERVAL, post, |e| {
+                run(&mut dongle, interval, post, |e| {
                     crate::log::log("ERROR", &e.to_string());
                 });
             })
@@ -632,7 +634,7 @@ mod tests {
     #[test]
     fn fr_7_ac5_thread_stops_and_joins() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let t = MouseThread::spawn(move |u| {
+        let t = MouseThread::spawn(iv(), move |u| {
             let _ = tx.send(u);
         })
         .expect("spawn");
@@ -770,12 +772,14 @@ mod tests {
         Ok(Wait::Report(r))
     }
 
-    const IV: Duration = MOUSE_INTERVAL;
+    fn iv() -> Duration {
+        crate::config::Config::default().mouse_interval()
+    }
 
     /// Runs the loop; returns the posts and the number of `log_error` calls.
     fn go(f: &mut Fake) -> (Vec<Update>, usize) {
         let (mut posts, mut logs) = (vec![], 0);
-        run(f, IV, |u| posts.push(u), |_| logs += 1);
+        run(f, iv(), |u| posts.push(u), |_| logs += 1);
         (posts, logs)
     }
 
@@ -797,7 +801,7 @@ mod tests {
         let (posts, logs) = go(&mut f);
         assert_eq!(posts, vec![Update::Absent]);
         assert_eq!(logs, 0);
-        assert_eq!(f.timeouts, vec![IV, IV]); // waited, did not return at once
+        assert_eq!(f.timeouts, vec![iv(), iv()]); // waited, did not return at once
     }
 
     #[test]
@@ -821,7 +825,22 @@ mod tests {
         go(&mut f);
         assert_eq!(f.calls.iter().filter(|c| **c == "request").count(), 3);
         assert_eq!(f.calls.iter().filter(|c| **c == "close").count(), 1);
-        assert!(f.timeouts.iter().all(|t| *t == IV));
+        assert!(f.timeouts.iter().all(|t| *t == iv()));
+    }
+
+    #[test]
+    fn fr_8_ac1_configured_mouse_interval_paces_waits() {
+        let c = crate::config::Config {
+            mouse_interval_s: 120,
+            ..Default::default()
+        };
+        let mut f = Fake {
+            waits: vec![Ok(Wait::Timeout), Ok(Wait::Timeout)],
+            ..Default::default()
+        };
+        run(&mut f, c.mouse_interval(), |_| {}, |_| {});
+        assert!(!f.timeouts.is_empty());
+        assert!(f.timeouts.iter().all(|t| *t == Duration::from_secs(120)));
     }
 
     #[test]
@@ -873,7 +892,7 @@ mod tests {
             .expect("close called");
         let err_wait = 3; // open, request, wait(report), wait(err)
         assert_eq!(first_close, err_wait + 1);
-        assert!(f.timeouts.iter().all(|t| *t == IV));
+        assert!(f.timeouts.iter().all(|t| *t == iv()));
     }
 
     #[test]

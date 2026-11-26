@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const MIN_POLL_MS: u32 = 500;
 pub const MAX_POLL_MS: u32 = 10_000;
@@ -28,7 +29,7 @@ pub struct Config {
     pub icons: Icons,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Icons {
     pub cpu: bool,
@@ -57,6 +58,14 @@ impl Default for Icons {
 }
 
 impl Config {
+    pub fn gpu_interval(&self) -> Duration {
+        Duration::from_secs(self.gpu_interval_s.into())
+    }
+
+    pub fn mouse_interval(&self) -> Duration {
+        Duration::from_secs(self.mouse_interval_s.into())
+    }
+
     /// Forces every value into its allowed range.
     pub fn clamped(mut self) -> Config {
         self.poll_interval_ms = self.poll_interval_ms.clamp(MIN_POLL_MS, MAX_POLL_MS);
@@ -94,7 +103,6 @@ pub fn path_in(base: &Path) -> PathBuf {
 }
 
 /// `%APPDATA%\traypulse\config.toml`; `None` when the variable is unset.
-#[allow(dead_code)] // wired in S8-T3
 pub fn default_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|b| path_in(Path::new(&b)))
 }
@@ -298,6 +306,16 @@ mod tests {
         assert_eq!(c.mouse_interval_s, 60);
         assert_eq!(c.timer_minutes, [5, 10, 15, 25, 45, 60]);
         assert!(c.icons.cpu && c.icons.ram);
+    }
+
+    #[test]
+    fn fr_8_ac1_source_intervals_follow_config() {
+        let d = Config::default();
+        assert_eq!(d.gpu_interval(), Duration::from_secs(2));
+        assert_eq!(d.mouse_interval(), Duration::from_secs(60));
+        let c = parse("gpu_interval_s = 5\nmouse_interval_s = 120").expect("ok");
+        assert_eq!(c.gpu_interval(), Duration::from_secs(5));
+        assert_eq!(c.mouse_interval(), Duration::from_secs(120));
     }
 
     #[test]
