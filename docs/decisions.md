@@ -56,3 +56,8 @@ One line each: date – decision – reason.
 2026-11-26 – S8-T5 re-measurement (release, 60 s after start, no config file, scratch APPDATA): Private Bytes 1.82 MB on develop (`serde`/`toml` already in Cargo.toml but unused; exe 315 392 B) and 1.82 MB on feat/fr-8-settings (exe 534 016 B) – no change, NFR-1 ok; one-hour number follows in S8-T8.
 2026-11-26 – Autostart (stage 8): lives in its own module `src/autostart.rs` because `config.rs` passed ~400 lines.
 2026-11-26 – Autostart (stage 8, Q4): the exe path comparison uses `to_lowercase()` on both sides (Unicode, so a Cyrillic path matches), not `eq_ignore_ascii_case`; a non-UTF-8 exe path is an error, not a lossy value.
+2026-11-26 – S9-T1: placeholder `assets/app.ico` (white "TP" on blue, PNG entries 16/20/24/32/48/256) is generated once by `examples/make_ico.rs` and committed; the build never regenerates it, the user replaces it with a logo.
+2026-11-26 – S9-T2: exe icon, version resource (`FileDescription` = `TrayPulse`) and manifest go through the single build-dependency `winresource` (`default-features = false`); `embed-manifest` removed. The manifest is inline in `build.rs` with the same content embed-manifest generated (checked with `mt.exe -validate_manifest` on the release exe).
+2026-11-26 – S9-T3: release notes use `gh release create --generate-notes` (no hand-written notes file); `contents: write` only in release.yml, ci.yml pinned to `contents: read`.
+2026-11-26 – S9-T2: PerMonitorV2 verified at runtime (`GetProcessDpiAwareness` returned 2 on the release exe).
+2026-11-26 – S9-T2: winresource writes a leading space before the XML declaration in the manifest; Windows accepts it (known, left as is).
