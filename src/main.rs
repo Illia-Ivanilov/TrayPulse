@@ -287,6 +287,7 @@ fn run() -> Result<(), Error> {
         }
     };
     let poll_ms = config.poll_interval_ms;
+    let mouse_interval = config.mouse_interval();
     let mut state = State::new(config)?;
     state.config_path = path;
     // Once at start (FR-6 AC1): on failure the GPU icon stays hidden, no dialog, no retries
@@ -294,7 +295,7 @@ fn run() -> Result<(), Error> {
     match gpu::D3dkmtTemp::open() {
         Ok(t) => state.set_gpu(gpu::Gpu::new(
             Box::new(t),
-            gpu::GPU_INTERVAL,
+            state.config.gpu_interval(),
             gpu::GPU_RETRY,
         )),
         Err(e) => log::log("INFO", &format!("gpu source disabled: {e}")),
@@ -314,7 +315,7 @@ fn run() -> Result<(), Error> {
     // After `STATE` is set, so an early update is not reposted in a loop. Dropped after the
     // loop (window gone, late posts fail silently): sets the stop event and joins.
     let hwnd_raw = hwnd.0 as isize;
-    let _mouse = match MouseThread::spawn(move |u| {
+    let _mouse = match MouseThread::spawn(mouse_interval, move |u| {
         // SAFETY: plain post to our window handle; fails silently once it is destroyed.
         let _ = unsafe {
             PostMessageW(

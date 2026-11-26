@@ -106,8 +106,7 @@ impl Drop for D3dkmtTemp {
     }
 }
 
-/// Read period and re-init pacing; constants until the config at stage 8.
-pub const GPU_INTERVAL: Duration = Duration::from_secs(2);
+/// Re-init pacing (the read period comes from the config).
 pub const GPU_RETRY: Duration = Duration::from_secs(60);
 
 /// Polling logic on top of a `GpuTemp`: paced reads, «–» on error, paced re-init.
@@ -197,7 +196,10 @@ mod tests {
         let f = Fake::default();
         f.temp.set(temp);
         f.reinit_ok.set(true);
-        (Gpu::new(Box::new(f.clone()), GPU_INTERVAL, GPU_RETRY), f)
+        (
+            Gpu::new(Box::new(f.clone()), Duration::from_secs(2), GPU_RETRY),
+            f,
+        )
     }
 
     fn s(n: u64) -> Duration {

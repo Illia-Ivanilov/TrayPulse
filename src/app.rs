@@ -1155,7 +1155,7 @@ mod tests {
         let mut state = State::new(Config::default()).expect("state");
         state.set_gpu(Gpu::new(
             Box::new(FakeGpu(reads.iter().copied().collect())),
-            crate::sources::gpu::GPU_INTERVAL,
+            state.config.gpu_interval(),
             crate::sources::gpu::GPU_RETRY,
         ));
         state

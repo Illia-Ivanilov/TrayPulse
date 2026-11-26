@@ -32,8 +32,6 @@ pub const USAGE_PAGE: u16 = 0x000A;
 pub const USAGE: u16 = 0x00;
 pub const REPORT_BATTERY: u8 = 0x04;
 pub const FEATURE_POLL: u8 = 0x05;
-/// GET poll and re-search period (constant until stage 8).
-pub const MOUSE_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MouseState {
@@ -468,7 +466,11 @@ pub struct MouseThread {
 }
 
 impl MouseThread {
-    pub fn spawn(post: impl FnMut(Update) + Send + 'static) -> Result<MouseThread, Error> {
+    /// `interval`: GET poll and re-search period (config `mouse_interval_s`).
+    pub fn spawn(
+        interval: Duration,
+        post: impl FnMut(Update) + Send + 'static,
+    ) -> Result<MouseThread, Error> {
         // SAFETY: no security attributes, unnamed manual-reset event; owned right away.
         let stop = OwnedHandle(unsafe { CreateEventW(None, true, false, PCWSTR::null()) }?);
         // HANDLE is not Send: pass the raw value. The event outlives the thread (Drop joins first).
@@ -477,7 +479,7 @@ impl MouseThread {
             .name("mouse".into())
             .spawn(move || {
                 let mut dongle = HidDongle::new(HANDLE(raw as _));
-                run(&mut dongle, MOUSE_INTERVAL, post, |e| {
+                run(&mut dongle, interval, post, |e| {
                     crate::log::log("ERROR", &e.to_string());
                 });
             })
@@ -632,7 +634,7 @@ mod tests {
     #[test]
     fn fr_7_ac5_thread_stops_and_joins() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let t = MouseThread::spawn(move |u| {
+        let t = MouseThread::spawn(IV, move |u| {
             let _ = tx.send(u);
         })
         .expect("spawn");
@@ -770,7 +772,7 @@ mod tests {
         Ok(Wait::Report(r))
     }
 
-    const IV: Duration = MOUSE_INTERVAL;
+    const IV: Duration = Duration::from_secs(60);
 
     /// Runs the loop; returns the posts and the number of `log_error` calls.
     fn go(f: &mut Fake) -> (Vec<Update>, usize) {
