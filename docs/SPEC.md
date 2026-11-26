@@ -28,7 +28,7 @@ One role: the person who runs the program on their own PC. No accounts, no netwo
 - Four icons: CPU load (%), RAM used (%), GPU temperature (°C), battery of the Hellyberry HM47 Pro mouse through its dongle (%).
 - GPU: temperature from D3DKMT adapter perf data (any vendor whose driver reports it; verified on NVIDIA).
 - Timer and stopwatch: one separate icon, time chosen from the menu, Windows notification at the end.
-- Menu: toggle each icon, autostart, exit.
+- Menu: toggle CPU and RAM icons, autostart, exit.
 - Settings in one file under `%APPDATA%`; autostart via the current user's `Run` registry key.
 - One exe, no installer, no VC++ Redistributable (static CRT).
 
