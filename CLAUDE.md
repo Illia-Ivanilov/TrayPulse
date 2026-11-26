@@ -1,6 +1,6 @@
 # TaskBar Windows
 
-A lightweight Windows 10/11 tray monitor in Rust: CPU, RAM, GPU temperature, Bluetooth LE battery and a timer as tray icons with drawn digits. The full specification is `docs/SPEC.md` – it is the single source of truth for scope and requirements. Read the relevant section before starting any task; do not rely on memory of it.
+A lightweight Windows 10/11 tray monitor in Rust: CPU, RAM, GPU temperature, mouse battery (2.4 GHz dongle) and a timer as tray icons with drawn digits. The full specification is `docs/SPEC.md` – it is the single source of truth for scope and requirements. Read the relevant section before starting any task; do not rely on memory of it.
 
 ## Hard constraints
 
@@ -17,7 +17,7 @@ A lightweight Windows 10/11 tray monitor in Rust: CPU, RAM, GPU temperature, Blu
 
 ## Stack and layout
 
-Rust (MSVC, edition 2024), single binary crate `traypulse`, official `windows` crate for Win32 and WinRT, static CRT. Main thread: hidden window, message loop, 1 s timer, icons and CPU/RAM/GPU polling. One background thread for Bluetooth, results via `PostMessageW`.
+Rust (MSVC, edition 2024), single binary crate `traypulse`, official `windows` crate for Win32 (WinRT only after MVP), static CRT. Main thread: hidden window, message loop, 1 s timer, icons and CPU/RAM/GPU polling. One background thread for the mouse dongle (HID), results via `PostMessageW`.
 
 ```
 src/main.rs        entry, single instance, window, message loop
@@ -26,7 +26,7 @@ src/tray.rs        Shell_NotifyIconW, menu, notifications
 src/render.rs      text to HICON (GDI), pure formatting
 src/config.rs      TOML, defaults, autostart
 src/log.rs         file logger, panic hook
-src/sources/       cpu.rs, mem.rs, gpu.rs, ble.rs, timer.rs
+src/sources/       cpu.rs, mem.rs, gpu.rs, mouse.rs, timer.rs
 docs/              SPEC.md, tasks/, decisions.md, questions.md, guidelines/
 ```
 
