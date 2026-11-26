@@ -1,5 +1,4 @@
 //! NVIDIA GPU temperature through NVML (FR-6). `nvml.dll` is loaded at runtime by full path only.
-#![allow(dead_code)] // until S6-T3 wires it
 
 use crate::error::Error;
 use nvml_wrapper::Nvml;
