@@ -17,7 +17,7 @@ One MR, `feat/fr-6-gpu-temp`, tasks S6-T1 … S6-T4, estimated ~430 changed line
 
 ## Tasks
 
-### S6-T1 – `nvml-wrapper`, `Error::Nvml`, `GpuTemp` trait and the NVML wrapper
+### S6-T1 – `nvml-wrapper`, `Error::Nvml`, `GpuTemp` trait and the NVML wrapper (NVML parts SUPERSEDED by S6-T5; the `GpuTemp` trait stays)
 - **Files**: `Cargo.toml`, `Cargo.lock`, `src/error.rs`, `src/sources/gpu.rs` (new), `src/sources/mod.rs` (`pub mod gpu;`).
 - **What**:
   - `Error::Nvml(nvml_wrapper::error::NvmlError)` with `Display` («nvml error: …») and `From`.
@@ -89,6 +89,17 @@ One MR, `feat/fr-6-gpu-temp`, tasks S6-T1 … S6-T4, estimated ~430 changed line
 - **Covers**: FR-6 AC5, NFR-1 at this stage.
 - **Depends on**: S6-T3.
 
+### S6-T5 – D3DKMT temperature source replaces NVML (supersedes the NVML parts of S6-T1, Q1, Q3)
+- **Why**: `nvml.dll` costs ~19 MB Private Bytes (limit 10 MB, NFR-1); user approved D3DKMT on 2026-11-26.
+- **Files**: `Cargo.toml` (drop `nvml-wrapper`, add feature `Wdk_Graphics_Direct3D`), `src/error.rs` (`Error::Nvml` -> `Error::Gpu(&'static str)`), `src/sources/gpu.rs` (`D3dkmtTemp` replaces `NvmlTemp`), `src/main.rs` (no `SetDefaultDllDirectories`), `src/app.rs` (test fake).
+- **What**: init enumerates adapters once, keeps the first with temperature > 0 and closes the others; `read` queries only the kept handle, `Temperature / 10` rounded to nearest; read error or 0 closes it and returns an error; `reinit` re-enumerates; `Drop` closes the handle. No adapter at start: `main` creates no `Gpu` (icon hidden, one INFO line, no retries).
+- **Tests**: `fr_6_gpu_error_display`, `fr_6_ac2_closed_wrapper_reads_error`, `fr_6_ac2_temperature_rounds_to_whole_degrees`, `fr_6_handle_leak_after_1000_reinit_cycles` (real OS calls, `GetProcessHandleCount`; runs on machines without a GPU too), existing `fr_6_ac1_init_error_hides_icon` covers never-worked-no-retry; other `fr_6_*` unchanged.
+- **Covers**: FR-6 AC1-AC3, AC5 (memory).
+- **Depends on**: S6-T3.
+
+### S6-T6 – Memory re-measurement with D3DKMT
+- Release build: Private Bytes after 15 s and after one hour recorded in `docs/decisions.md` (expect ~2 MB). Part of S6-T4 manual list.
+
 ## Check by hand (the stage is not closed without the user's confirmation)
 
 - [ ] Fourth icon shows the GPU temperature; tooltip «GPU: N °C»; value matches the driver panel or HWiNFO (FR-6 AC5).
@@ -99,7 +110,7 @@ One MR, `feat/fr-6-gpu-temp`, tasks S6-T1 … S6-T4, estimated ~430 changed line
 - [ ] CPU and RAM can both be hidden; timer and GPU icons stay.
 - [ ] Theme switch recolours all four icons.
 - [ ] Optional: during a driver update / device disable the icon shows «–» and recovers within about a minute; the log has one error line per failure streak, not one per 2 s.
-- [ ] Private Bytes ≤ 10 MB after one hour with `nvml.dll` loaded, idle CPU < 0.5 %, GDI objects flat; numbers recorded in `docs/decisions.md` (FR-6 AC5, NFR-1, NFR-2).
+- [ ] Private Bytes ≤ 10 MB after one hour with the D3DKMT source on, idle CPU < 0.5 %, GDI objects flat; numbers recorded in `docs/decisions.md` (FR-6 AC5, NFR-1, NFR-2).
 
 ## Acceptance coverage
 
