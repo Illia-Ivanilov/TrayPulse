@@ -29,7 +29,7 @@ pub struct Config {
     pub icons: Icons,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Icons {
     pub cpu: bool,

@@ -173,6 +173,7 @@ unsafe extern "system" fn wnd_proc(
                         log::log("ERROR", &e.to_string());
                         // Stay hidden, so the remaining icons cannot be hidden into an empty tray.
                         s.set_visible(metric, false);
+                        return;
                     }
                 } else {
                     tray::delete(hwnd, s.slots[metric as usize].id);
@@ -200,9 +201,11 @@ unsafe extern "system" fn wnd_proc(
             return LRESULT(0);
         }
         Some(Event::Mouse(Update::Absent)) => {
+            let mut secs = 0;
+            with_state(|s| secs = s.config.mouse_interval_s);
             log::log(
                 "INFO",
-                "mouse source: dongle not found, searching every 60 s",
+                &format!("mouse source: dongle not found, searching every {secs} s"),
             );
             return LRESULT(0);
         }

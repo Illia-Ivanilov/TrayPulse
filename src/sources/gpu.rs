@@ -197,7 +197,11 @@ mod tests {
         f.temp.set(temp);
         f.reinit_ok.set(true);
         (
-            Gpu::new(Box::new(f.clone()), Duration::from_secs(2), GPU_RETRY),
+            Gpu::new(
+                Box::new(f.clone()),
+                crate::config::Config::default().gpu_interval(),
+                GPU_RETRY,
+            ),
             f,
         )
     }

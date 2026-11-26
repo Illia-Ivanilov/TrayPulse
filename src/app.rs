@@ -280,7 +280,7 @@ impl State {
     pub fn new(config: Config) -> Result<State, Error> {
         let style = current_style();
         let shown = render::format_value(None);
-        let icons = config.icons.clone();
+        let icons = config.icons;
         let slot = |m: Metric, shown: String, tip: String| -> Result<Slot, Error> {
             Ok(Slot {
                 id: m.id(),
