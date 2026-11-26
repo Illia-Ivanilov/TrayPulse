@@ -3,6 +3,7 @@
 use crate::error::Error;
 use crate::render::{self, OwnedIcon};
 use crate::sources::gpu::Gpu;
+use crate::sources::mouse::{self, Update};
 use crate::sources::timer::{self, Mode, Timer};
 use crate::sources::{cpu, mem};
 use crate::tray::{self, WM_TRAY};
@@ -12,8 +13,11 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SM_CXSMICON, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_SETTINGCHANGE, WM_TIMER,
+    SM_CXSMICON, WM_APP, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_SETTINGCHANGE, WM_TIMER,
 };
+
+/// Posted by the mouse thread; `wparam` is `mouse::encode`.
+pub const WM_APP_MOUSE: u32 = WM_APP + 2;
 
 /// What a window message means for the app.
 #[derive(Debug, PartialEq, Eq)]
@@ -32,6 +36,8 @@ pub enum Event {
     Tick,
     /// Left click or keyboard select on the timer icon: start or pause.
     TimerToggle,
+    /// The mouse thread reported a state.
+    Mouse(Update),
 }
 
 /// `NIN_SELECT | NINF_KEY` = 0x401 per shellapi.h. `NINF_KEY` and `NIN_SELECT` are in the `windows`
@@ -93,7 +99,7 @@ impl MenuCommand {
 }
 
 /// Menu entries `(command id, text, checked)`; id 0 is a separator.
-pub fn menu_items(visible: [bool; 4]) -> Vec<(u16, String, bool)> {
+pub fn menu_items(visible: [bool; 5]) -> Vec<(u16, String, bool)> {
     let mut items = vec![(
         MenuCommand::Stopwatch.id(),
         text::MENU_STOPWATCH.into(),
@@ -143,6 +149,7 @@ pub fn classify(msg: u32, wparam: WPARAM, lparam: LPARAM, taskbar_created: u32) 
             Some(Event::TimerToggle)
         }
         // Any setting change (incl. ImmersiveColorSet) re-reads the style; see docs/decisions.md.
+        WM_APP_MOUSE => mouse::decode(wparam.0).map(Event::Mouse),
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => Some(Event::StyleChanged),
         WM_TIMER if wparam.0 == POLL_TIMER_ID || wparam.0 == END_TIMER_ID => Some(Event::Tick),
         WM_COMMAND => MenuCommand::from_id((wparam.0 & 0xFFFF) as u16).map(Event::Command),
@@ -227,10 +234,18 @@ pub enum Metric {
     Timer,
     /// Appended last so the timer keeps id 3 (pinned icons are identified by `uID`).
     Gpu,
+    /// Appended after the GPU, id 5.
+    Mouse,
 }
 
 impl Metric {
-    pub const ALL: [Metric; 4] = [Metric::Cpu, Metric::Ram, Metric::Timer, Metric::Gpu];
+    pub const ALL: [Metric; 5] = [
+        Metric::Cpu,
+        Metric::Ram,
+        Metric::Timer,
+        Metric::Gpu,
+        Metric::Mouse,
+    ];
 
     /// `uID` of the tray icon (FR-1.2: one per metric); never 0.
     pub const fn id(self) -> u32 {
@@ -251,7 +266,7 @@ pub struct Slot {
 
 /// State reachable from the window procedure; `slots` is indexed by `Metric as usize`.
 pub struct State {
-    pub slots: [Slot; 4],
+    pub slots: [Slot; 5],
     pub style: Style,
     cpu: cpu::Cpu,
     timer: Timer,
@@ -289,6 +304,14 @@ impl State {
                     visible: false,
                     ..slot(Metric::Gpu, render::format_value(None), text::gpu_tip(None))?
                 },
+                Slot {
+                    visible: false,
+                    ..slot(
+                        Metric::Mouse,
+                        render::format_value(None),
+                        text::mouse_tip(None),
+                    )?
+                },
             ],
             style,
             cpu: cpu::Cpu::default(),
@@ -322,6 +345,41 @@ impl State {
         ) {
             log::log("ERROR", &e.to_string());
         }
+    }
+
+    // Called from the window procedure in S7-T7.
+    #[cfg_attr(not(test), allow(dead_code))]
+    /// Shows a mouse update. `Absent` changes nothing. The icon stays hidden until the first
+    /// other update (`Lost` included: the dongle exists, docs/decisions.md); returns `true` when
+    /// the slot has just become visible and the caller must add the tray icon.
+    pub fn mouse_to(
+        &mut self,
+        u: Update,
+        apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) -> bool {
+        let st = match u {
+            Update::Absent => return false,
+            Update::Lost => None,
+            Update::State(s) => Some(s),
+        };
+        // Asleep or lost: a dash in the normal colour, even on the dock.
+        let awake = st.filter(|s| s.connected);
+        let value = awake.map(|s| u32::from(s.percent));
+        let charging = awake.is_some_and(|s| s.charging);
+        let was_visible = self.slots[Metric::Mouse as usize].visible;
+        let r = self.update_colored_to(
+            Metric::Mouse,
+            render::format_value(value),
+            text::mouse_tip(st),
+            charging,
+            apply,
+        );
+        if let Err(e) = r {
+            log::log("ERROR", &e.to_string());
+            return false;
+        }
+        self.slots[Metric::Mouse as usize].visible = true;
+        !was_visible
     }
 
     /// Flips the metric's visibility and returns the new value. `None` if refused: the last
@@ -849,7 +907,7 @@ mod tests {
 
     #[test]
     fn fr_5_ac4_menu_items_order() {
-        let items = menu_items([true, false, true, true]);
+        let items = menu_items([true, false, true, true, true]);
         let shape: Vec<(u16, &str, bool)> =
             items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
         let mut expected = vec![(4, "Секундомер", false)];
@@ -924,6 +982,9 @@ mod tests {
         assert_ne!(Metric::Cpu.id(), Metric::Timer.id());
         assert_ne!(Metric::Ram.id(), Metric::Timer.id());
         assert_eq!(Metric::Timer.id(), 3);
+        assert_eq!(Metric::Gpu.id(), 4);
+        assert_eq!(Metric::Mouse.id(), 5);
+        assert_eq!(Metric::ALL.len(), 5);
         assert!(Metric::ALL.iter().all(|m| m.id() != 0));
         assert!(
             Metric::ALL
@@ -1128,6 +1189,113 @@ mod tests {
         });
         assert_eq!(applies, 1);
         assert_ne!(tip(&state), running);
+    }
+
+    fn st(percent: u8, connected: bool, charging: bool) -> Update {
+        Update::State(mouse::MouseState {
+            connected,
+            percent,
+            charging,
+        })
+    }
+
+    #[test]
+    fn fr_7_ac6_absent_keeps_icon_hidden() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        assert!(!state.mouse_to(Update::Absent, |_, _, _| panic!("apply")));
+        assert!(!state.slots[Metric::Mouse as usize].visible);
+        let other = Style {
+            color: state.style.color ^ 0xFF_FFFF,
+            ..state.style
+        };
+        let mut calls = 0;
+        state
+            .restyle_to(other, |id, _, _| {
+                assert_ne!(id, Metric::Mouse.id());
+                calls += 1;
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn fr_7_ac6_first_state_shows_icon() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        let no_apply = |_: u32, _: &OwnedIcon, _: &str| -> Result<(), Error> { panic!("apply") };
+        assert!(!state.mouse_to(Update::Absent, no_apply));
+        assert!(state.mouse_to(st(40, true, false), no_apply));
+        let slot = &state.slots[Metric::Mouse as usize];
+        assert!(slot.visible);
+        assert_eq!(slot.text, "40");
+        assert_eq!(slot.tip, "Мышь: 40%");
+        assert!(!state.mouse_to(st(40, true, false), no_apply));
+    }
+
+    #[test]
+    fn fr_7_ac6_dock_turns_green_and_back() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        state.mouse_to(st(40, true, false), |_, _, _| Ok(()));
+        let mut applies = 0;
+        let mut redraws = 0;
+        for (charging, tip) in [(true, "Мышь: 40%, заряжается"), (false, "Мышь: 40%")]
+        {
+            let before = state.slots[Metric::Mouse as usize].icon.handle();
+            assert!(!state.mouse_to(st(40, true, charging), |_, _, _| {
+                applies += 1;
+                Ok(())
+            }));
+            let slot = &state.slots[Metric::Mouse as usize];
+            redraws += u32::from(slot.icon.handle() != before);
+            assert_eq!((slot.text.as_str(), slot.charging), ("40", charging));
+            assert_eq!(slot.tip, tip);
+        }
+        assert_eq!((redraws, applies), (2, 2));
+    }
+
+    #[test]
+    fn fr_7_ac6_asleep_and_lost_show_dash() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        state.mouse_to(st(40, true, false), |_, _, _| Ok(()));
+        // asleep on the dock: charging byte 1, still a plain dash
+        state.mouse_to(st(40, false, true), |_, _, _| Ok(()));
+        let slot = &state.slots[Metric::Mouse as usize];
+        assert_eq!(
+            (slot.text.as_str(), slot.charging),
+            (render::NO_VALUE, false)
+        );
+        assert_eq!(slot.tip, "Мышь: спит");
+        assert!(!state.mouse_to(Update::Lost, |_, _, _| Ok(())));
+        let slot = &state.slots[Metric::Mouse as usize];
+        assert_eq!(slot.text, render::NO_VALUE);
+        assert_eq!(slot.tip, "Мышь: –");
+        assert!(slot.visible);
+    }
+
+    #[test]
+    fn fr_7_lost_shows_hidden_slot_as_dash() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        assert!(state.mouse_to(Update::Lost, |_, _, _| Ok(())));
+        assert!(state.slots[Metric::Mouse as usize].visible);
+    }
+
+    #[test]
+    fn fr_7_classify_mouse_message() {
+        let w = mouse::encode(st(40, true, false));
+        assert_eq!(
+            classify(WM_APP_MOUSE, WPARAM(w), LPARAM(0), 0xC123),
+            Some(Event::Mouse(st(40, true, false)))
+        );
+        assert_eq!(
+            classify(WM_APP_MOUSE, WPARAM(usize::MAX), LPARAM(0), 0xC123),
+            None
+        );
+        assert_ne!(WM_APP_MOUSE, WM_TRAY);
     }
 
     #[test]

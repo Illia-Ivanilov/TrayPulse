@@ -190,7 +190,8 @@ unsafe extern "system" fn wnd_proc(
             }
             return LRESULT(0);
         }
-        None => {}
+        // Wired in S7-T7.
+        Some(Event::Mouse(_)) | None => {}
     }
     if msg == WM_DESTROY {
         for m in Metric::ALL {
