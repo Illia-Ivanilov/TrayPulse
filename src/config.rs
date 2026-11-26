@@ -73,9 +73,15 @@ impl Config {
     }
 }
 
-/// Parses TOML text; missing keys take defaults, values are clamped.
-pub fn parse(s: &str) -> Result<Config, toml::de::Error> {
-    toml::from_str::<Config>(s).map(Config::clamped)
+/// Parses TOML text; missing keys take defaults, values are not clamped.
+fn parse_raw(s: &str) -> Result<Config, toml::de::Error> {
+    toml::from_str::<Config>(s)
+}
+
+/// `parse_raw` plus clamping.
+#[cfg(test)]
+fn parse(s: &str) -> Result<Config, toml::de::Error> {
+    parse_raw(s).map(Config::clamped)
 }
 
 pub fn to_toml(c: &Config) -> Result<String, Error> {
@@ -88,38 +94,42 @@ pub fn path_in(base: &Path) -> PathBuf {
 }
 
 /// `%APPDATA%\traypulse\config.toml`; `None` when the variable is unset.
+#[allow(dead_code)] // wired in S8-T3
 pub fn default_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|b| path_in(Path::new(&b)))
 }
 
-/// Reads the settings; never fails. Messages passed to `log` start with the
-/// level ("WARN" / "ERROR") so the caller can forward them as they are.
-pub fn load(path: &Path, mut log: impl FnMut(&str)) -> Config {
+/// Reads the settings; never fails. `log` gets (level, message) with level
+/// "WARN" or "ERROR".
+pub fn load(path: &Path, mut log: impl FnMut(&str, &str)) -> Config {
     let bytes = match fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Config::default(),
         Err(e) => {
             // May be locked rather than corrupt: leave the file alone.
-            log(&format!("ERROR cannot read settings: {e}"));
+            log("ERROR", &format!("cannot read settings: {e}"));
             return Config::default();
         }
     };
     let raw = std::str::from_utf8(&bytes)
         .map_err(|e| e.to_string())
-        .and_then(|s| toml::from_str::<Config>(s).map_err(|e| e.to_string()));
+        .and_then(|s| parse_raw(s).map_err(|e| e.to_string()));
     match raw {
         Ok(raw) => {
             let c = raw.clone().clamped();
             if c != raw {
-                log("WARN settings out of range, values clamped");
+                log("WARN", "settings out of range, values clamped");
             }
             c
         }
         Err(e) => {
             let bad = path.with_extension("toml.bad");
             match fs::rename(path, &bad) {
-                Ok(()) => log(&format!("ERROR corrupt settings moved to .bad: {e}")),
-                Err(r) => log(&format!("ERROR corrupt settings ({e}); rename failed: {r}")),
+                Ok(()) => log("ERROR", &format!("corrupt settings moved to .bad: {e}")),
+                Err(r) => log(
+                    "ERROR",
+                    &format!("corrupt settings ({e}); rename failed: {r}"),
+                ),
             }
             Config::default()
         }
@@ -133,12 +143,17 @@ pub fn save(path: &Path, c: &Config) -> Result<(), Error> {
         fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("toml.tmp");
-    let mut f = fs::File::create(&tmp)?;
-    f.write_all(text.as_bytes())?;
-    f.sync_all()?;
-    drop(f);
-    fs::rename(&tmp, path)?;
-    Ok(())
+    let res = (|| {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(res?)
 }
 
 #[cfg(test)]
@@ -146,7 +161,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(test: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("traypulse-test-{}-{test}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("traypulse-test-{}-cfg-{test}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
     }
@@ -159,16 +175,10 @@ mod tests {
     }
 
     #[test]
-    fn fr_8_ac1_default_path_follows_appdata() {
-        let want = std::env::var_os("APPDATA").map(|b| path_in(Path::new(&b)));
-        assert_eq!(default_path(), want);
-    }
-
-    #[test]
     fn fr_8_ac2_missing_file_gives_defaults() {
         let dir = temp_dir("missing");
         let mut calls = 0;
-        let c = load(&dir.join("config.toml"), |_| calls += 1);
+        let c = load(&dir.join("config.toml"), |_, _| calls += 1);
         assert_eq!((c, calls), (Config::default(), 0));
         assert!(!dir.exists());
     }
@@ -186,7 +196,7 @@ mod tests {
         let dir = temp_dir("roundtrip");
         let p = dir.join("sub").join("config.toml");
         save(&p, &sample()).expect("save");
-        assert_eq!(load(&p, |_| panic!("no log")), sample());
+        assert_eq!(load(&p, |_, _| panic!("no log")), sample());
         assert!(!p.with_extension("toml.tmp").exists());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -197,7 +207,7 @@ mod tests {
         let p = dir.join("config.toml");
         save(&p, &Config::default()).expect("first");
         save(&p, &sample()).expect("second");
-        assert_eq!(load(&p, |_| panic!("no log")), sample());
+        assert_eq!(load(&p, |_, _| panic!("no log")), sample());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -207,7 +217,7 @@ mod tests {
         fs::create_dir_all(&dir).expect("dir");
         let p = dir.join("config.toml");
         fs::write(&p, "poll_interval_ms = 2000").expect("write");
-        let c = load(&p, |_| panic!("no log"));
+        let c = load(&p, |_, _| panic!("no log"));
         assert_eq!(c.poll_interval_ms, 2000);
         assert_eq!(c.timer_minutes, Config::default().timer_minutes);
         let _ = fs::remove_dir_all(&dir);
@@ -222,12 +232,15 @@ mod tests {
         let first: &[u8] = &[0xff, 0xfe, 0x00, b'[', b'[', b'['];
         fs::write(&p, first).expect("write");
         let mut lines = Vec::new();
-        assert_eq!(load(&p, |m| lines.push(m.to_string())), Config::default());
+        assert_eq!(
+            load(&p, |l, _| lines.push(l.to_string())),
+            Config::default()
+        );
         assert!(!p.exists());
         assert_eq!(fs::read(&bad).expect("bad"), first);
-        assert_eq!(lines.len(), 1);
+        assert_eq!(lines, ["ERROR"]);
         fs::write(&p, "[[[").expect("write");
-        load(&p, |_| {});
+        load(&p, |_, _| {});
         assert_eq!(fs::read(&bad).expect("bad"), b"[[[");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -239,17 +252,37 @@ mod tests {
         let p = dir.join("config.toml");
         fs::write(&p, "poll_interval_ms = 1").expect("write");
         let mut lines = Vec::new();
-        let c = load(&p, |m| lines.push(m.to_string()));
+        let c = load(&p, |l, _| lines.push(l.to_string()));
         assert_eq!(c.poll_interval_ms, 500);
         assert!(p.exists() && !dir.join("config.toml.bad").exists());
-        assert_eq!(lines.len(), 1);
-        assert!(lines[0].starts_with("WARN"));
+        assert_eq!(lines, ["WARN"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_8_ac2_locked_file_gives_defaults_and_stays() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp_dir("locked");
+        fs::create_dir_all(&dir).expect("dir");
+        let p = dir.join("config.toml");
+        fs::write(&p, "poll_interval_ms = 2000").expect("write");
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&p)
+            .expect("lock");
+        let mut lines = Vec::new();
+        let c = load(&p, |l, _| lines.push(l.to_string()));
+        drop(held);
+        assert_eq!(c, Config::default());
+        assert_eq!(lines, ["ERROR"]);
+        assert!(p.exists() && !dir.join("config.toml.bad").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn fr_8_ac3_save_to_unwritable_path_is_error() {
-        let dir = temp_dir("cfg-unwritable");
+        let dir = temp_dir("unwritable");
         fs::create_dir_all(&dir).expect("dir");
         let blocker = dir.join("file");
         fs::write(&blocker, "x").expect("blocker");

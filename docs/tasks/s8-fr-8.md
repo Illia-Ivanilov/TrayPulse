@@ -108,7 +108,7 @@ Three MRs, each under ~450 changed lines:
 - **Files**: `src/config.rs`.
 - **What**:
   - `pub fn path_in(base: &Path) -> PathBuf` = `base\traypulse\config.toml`; `pub fn default_path() -> Option<PathBuf>` = `path_in` of `std::env::var_os("APPDATA")`.
-  - `pub fn load(path: &Path, mut log: impl FnMut(&str)) -> Config` per Design notes (`NotFound`, other read error, corrupt -> `config.toml.bad`).
+  - `pub fn load(path: &Path, mut log: impl FnMut(&str, &str)) -> Config` per Design notes (`NotFound`, other read error, corrupt -> `config.toml.bad`).
   - `pub fn save(path: &Path, c: &Config) -> Result<(), Error>` – temp file + `sync_all` + `fs::rename`.
 - **Tests (unit, temp folder `%TEMP%\traypulse-test-<pid>-<name>` as in `log.rs`, removed at the end; never `APPDATA`)**:
   - `fr_8_ac1_path_in_base` – `path_in("C:\\x")` ends with `traypulse\config.toml`.
@@ -127,7 +127,7 @@ Three MRs, each under ~450 changed lines:
 - **Files**: `src/app.rs`, `src/main.rs`, `src/config.rs` (remove the dead-code allow), `docs/decisions.md`.
 - **What**:
   - Remove `POLL_INTERVAL_MS` and `TIMER_MINUTES`. `State::new(config: Config)` stores it. `menu_items(visible, minutes: &[u32])`; `MenuCommand::from_id` bounds countdowns by `config::MAX_TIMERS`; `timer_command` takes the minutes from `self.config.timer_minutes`.
-  - `main::run`: `let path = config::default_path();` -> `config::load(p, |m| log::log("ERROR", m))` or defaults + one INFO line when `APPDATA` is unset; `SetTimer(.., state.config.poll_interval_ms, ..)`; `ShowMenu` passes the list.
+  - `main::run`: `let path = config::default_path();` -> `config::load(p, |l, m| log::log(l, m))` or defaults + one INFO line when `APPDATA` is unset; `SetTimer(.., state.config.poll_interval_ms, ..)`; `ShowMenu` passes the list.
   - decisions.md: release exe size before/after and Private Bytes one minute after start (see "New dependencies"); mark the `POLL_INTERVAL_MS` and `TIMER_MINUTES` lines as done by FR-8.
 - **Tests (unit)**:
   - `fr_3_ac2_poll_interval_is_one_second` becomes "default config gives 1000 ms" (same intent, not weakened).
