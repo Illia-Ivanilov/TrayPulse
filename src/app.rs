@@ -155,6 +155,19 @@ pub fn classify(msg: u32, wparam: WPARAM, lparam: LPARAM, taskbar_created: u32) 
 pub struct Style {
     pub size: i32,
     pub color: u32,
+    /// Colour (0xRRGGBB) of a charging slot's digits.
+    pub charge_color: u32,
+}
+
+impl Style {
+    /// Digit colour of a slot.
+    fn slot_color(self, charging: bool) -> u32 {
+        if charging {
+            self.charge_color
+        } else {
+            self.color
+        }
+    }
 }
 
 /// Used when the system reports a non-positive small-icon size.
@@ -164,9 +177,11 @@ const FALLBACK_ICON_SIZE: i32 = 16;
 pub fn current_style() -> Style {
     // SAFETY: plain queries without arguments or pointers.
     let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
+    let light = theme::read_light_theme();
     Style {
         size: if size > 0 { size } else { FALLBACK_ICON_SIZE },
-        color: theme::text_color(theme::read_light_theme()),
+        color: theme::text_color(light),
+        charge_color: theme::charge_color(light),
     }
 }
 
@@ -230,6 +245,8 @@ pub struct Slot {
     pub text: String,
     pub tip: String,
     pub visible: bool,
+    /// Drawn in `Style::charge_color`.
+    pub charging: bool,
 }
 
 /// State reachable from the window procedure; `slots` is indexed by `Metric as usize`.
@@ -256,6 +273,7 @@ impl State {
                 text: shown,
                 tip,
                 visible: true,
+                charging: false,
             })
         };
         Ok(State {
@@ -425,7 +443,13 @@ impl State {
     /// Icons for every slot's own text in `style`; all or nothing.
     fn render_all(&self, style: Style) -> Result<Vec<OwnedIcon>, Error> {
         (self.slots.iter())
-            .map(|s| Ok(render::icon(&s.text, style.size, style.color)?))
+            .map(|s| {
+                Ok(render::icon(
+                    &s.text,
+                    style.size,
+                    style.slot_color(s.charging),
+                )?)
+            })
             .collect()
     }
 
@@ -466,11 +490,24 @@ impl State {
         metric: Metric,
         text: String,
         tip: String,
+        apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.update_colored_to(metric, text, tip, false, apply)
+    }
+
+    /// Like `update_to`, but also redraws when `charging` changes and draws in `charge_color`
+    /// while it is set.
+    pub fn update_colored_to(
+        &mut self,
+        metric: Metric,
+        text: String,
+        tip: String,
+        charging: bool,
         mut apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let style = self.style;
         let slot = &mut self.slots[metric as usize];
-        if slot.text == text {
+        if slot.text == text && slot.charging == charging {
             if slot.tip != tip {
                 slot.tip = tip;
                 // Returned, not logged like in replace_icon: no icon to keep, the next tick retries.
@@ -480,8 +517,9 @@ impl State {
             }
             return Ok(());
         }
-        let new = render::icon(&text, style.size, style.color)?;
+        let new = render::icon(&text, style.size, style.slot_color(charging))?;
         slot.text = text;
+        slot.charging = charging;
         slot.tip = tip;
         if slot.visible {
             let id = slot.id;
@@ -643,6 +681,49 @@ mod tests {
         for (slot, b) in state.slots.iter().zip(&before) {
             assert_ne!(slot.icon.handle(), *b);
         }
+    }
+
+    #[test]
+    fn fr_7_ac6_charging_change_redraws_same_text() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        let (mut redraws, mut applies) = (0, 0);
+        for charging in [false, true, true, false] {
+            let before = state.slots[Metric::Cpu as usize].icon.handle();
+            state
+                .update_colored_to(Metric::Cpu, "40".into(), "t".into(), charging, |_, _, _| {
+                    applies += 1;
+                    Ok(())
+                })
+                .expect("update");
+            let slot = &state.slots[Metric::Cpu as usize];
+            assert_eq!(slot.charging, charging);
+            if slot.icon.handle() != before {
+                redraws += 1;
+            }
+        }
+        // first "40" (text change), then charging on and off; the repeated charging call is a no-op
+        assert_eq!((redraws, applies), (3, 3));
+    }
+
+    #[test]
+    fn fr_7_ac6_restyle_keeps_charging_colour() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        state
+            .update_colored_to(Metric::Cpu, "40".into(), "t".into(), true, |_, _, _| Ok(()))
+            .expect("update");
+        let other = Style {
+            charge_color: state.style.charge_color ^ 0xFF_FFFF,
+            ..state.style
+        };
+        let before = state.slots[Metric::Cpu as usize].icon.handle();
+        state.restyle_to(other, |_, _, _| Ok(())).expect("restyle");
+        let slot = &state.slots[Metric::Cpu as usize];
+        assert!(slot.charging);
+        assert_ne!(slot.icon.handle(), before);
+        assert_eq!(state.style.slot_color(true), other.charge_color);
+        assert_eq!(state.style.slot_color(false), other.color);
     }
 
     #[test]
