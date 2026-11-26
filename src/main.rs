@@ -11,6 +11,7 @@ mod tray;
 
 use app::{Event, MenuCommand, Metric, State};
 use error::Error;
+use sources::gpu;
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
@@ -242,7 +243,17 @@ fn run() -> Result<(), Error> {
     // SAFETY: static NUL-terminated name.
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     TASKBAR_CREATED.set(taskbar_created);
-    let state = State::new()?;
+    let mut state = State::new()?;
+    // Once at start (FR-6 AC1): on failure the GPU icon stays hidden, no dialog, no retries
+    // (only an adapter that worked before is re-initialised, inside `Gpu`).
+    match gpu::D3dkmtTemp::open() {
+        Ok(t) => state.set_gpu(gpu::Gpu::new(
+            Box::new(t),
+            gpu::GPU_INTERVAL,
+            gpu::GPU_RETRY,
+        )),
+        Err(e) => log::log("INFO", &format!("gpu source disabled: {e}")),
+    }
     for slot in state.slots.iter().filter(|s| s.visible) {
         // A failed add is not fatal: TaskbarCreated re-adds the icons.
         if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {

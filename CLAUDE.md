@@ -7,7 +7,7 @@ A lightweight Windows 10/11 tray monitor in Rust: CPU, RAM, GPU temperature, Blu
 - Never read, write or print real secrets: `.env`, `.env.*` (except `.env.example`), key files. Secrets only come from environment variables.
 - Commits and PR descriptions carry no AI attribution: no `Co-Authored-By: Claude`, no "Generated with Claude Code" lines. The author is the human git user.
 - UI texts and user-facing errors are in Russian, kept in resource files (not in components). Code, comments, commits, docs are English.
-- No administrator rights and no drivers: only official Windows APIs, `asInvoker` manifest. DLLs (`nvml.dll`) are loaded at runtime; a missing DLL disables the source without errors.
+- No administrator rights and no drivers: only official Windows APIs, `asInvoker` manifest. Vendor DLLs, if ever needed, are loaded at runtime by full path; a missing DLL disables the source without errors.
 - No `unwrap()` outside tests (`clippy::unwrap_used = "deny"`). One error enum per crate, no `anyhow` / `thiserror`.
 - No async runtime, WebView or GUI framework. Memory budget: Private Bytes ≤ 10 MB after one hour, idle CPU < 0.5%; check both when adding a dependency.
 - Windows APIs: verify signatures against learn.microsoft.com or the `windows` crate docs via Context7, never from memory.

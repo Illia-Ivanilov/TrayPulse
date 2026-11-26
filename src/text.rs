@@ -46,6 +46,14 @@ pub fn ram_tip(load: Option<u32>, used_tenths: u64, total_tenths: u64) -> String
     }
 }
 
+/// Tooltip of the GPU icon; `None` means no value.
+pub fn gpu_tip(v: Option<u32>) -> String {
+    match v {
+        Some(t) => format!("GPU: {t} °C"),
+        None => format!("GPU: {}", crate::render::NO_VALUE),
+    }
+}
+
 const TIMER_LABEL: &str = "Таймер";
 const STOPWATCH_LABEL: &str = "Секундомер";
 const PAUSED_SUFFIX: &str = " (пауза)";
@@ -88,6 +96,13 @@ mod tests {
     fn fr_3_cpu_tip_format() {
         assert_eq!(cpu_tip(Some(7)), "CPU: 7 %");
         assert_eq!(cpu_tip(None), "CPU: –");
+    }
+
+    #[test]
+    fn fr_6_gpu_tip_format() {
+        assert_eq!(gpu_tip(Some(54)), "GPU: 54 °C");
+        assert_eq!(gpu_tip(None), "GPU: –");
+        assert!(gpu_tip(Some(u32::MAX)).encode_utf16().count() <= 127);
     }
 
     #[test]

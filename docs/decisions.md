@@ -3,7 +3,7 @@
 One line each: date – decision – reason.
 
 2026-11-24 – UI language is Russian only, texts in a resource file – the plan is Russian, multiple languages are after MVP.
-2026-11-24 – GPU vendor for MVP is NVIDIA (`nvml-wrapper`); AMD is after MVP – the author's GPU is NVIDIA.
+2026-11-24 – SUPERSEDED (D3DKMT, 2026-11-26) GPU vendor for MVP is NVIDIA (`nvml-wrapper`); AMD is after MVP – the author's GPU is NVIDIA.
 2026-11-24 – `docs/SPEC.md` is in English, UI strings quoted in Russian – project rule: docs in English; the original Russian plan stays in git history.
 2026-11-24 – Stages are numbered 1–9 as in the plan; stage 1 is manual, `/run-stage` starts at 2 – keeps task IDs `S2-T1` aligned with the plan.
 2026-11-24 – Crate, exe, `%APPDATA%`/`%LOCALAPPDATA%` folders, mutex and registry value are named `traypulse` (was `taskmon`) – matches the repository; renamed before any code depended on it.
@@ -30,3 +30,11 @@ One line each: date – decision – reason.
 2026-11-25 – Choosing a timer menu item («Секундомер», «Таймер N мин») starts it at once; «Сброс» stops it and shows the start value (stage 5, Q1 e).
 2026-11-25 – Timer texts (stage 5, Q3): menu «Секундомер», «Таймер N мин», «Сброс»; balloon title «Таймер», body «Таймер на N мин завершён».
 2026-11-25 – The countdown end is noticed by a one-shot `SetTimer` (id 2) set for the exact remaining time, not only by the 1 s poll; stale fires are harmless (stage 5, Q4 b).
+2026-11-26 – SUPERSEDED (D3DKMT, 2026-11-26) GPU (stage 6, Q1): NVML through the `nvml-wrapper` crate, as in the spec.
+2026-11-26 – SUPERSEDED (D3DKMT, 2026-11-26) GPU (stage 6, Q3): `nvml.dll` is loaded only by full path (System32 via `GetSystemDirectoryW`, then `%ProgramFiles%\NVIDIA Corporation\NVSMI`) with `Nvml::builder().lib_path`, never the bare name; `main` calls `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`.
+2026-11-26 – GPU (stage 6, Q2): no «GPU» menu checkbox; the icon is visible whenever the GPU source works.
+2026-11-26 – GPU (stage 6, Q4): tooltip «GPU: N °C» / «GPU: –».
+2026-11-26 – GPU read every 2 s (`GPU_INTERVAL`), first re-init right after the first failed read, then at most once per 60 s (`GPU_RETRY`), reads continue in between; any read error shows «–» and is logged only when a failure streak starts; both are `const` in `src/sources/gpu.rs` until config at stage 8 – FR-6 AC2/AC3, Q5.
+2026-11-26 – GPU (stage 6) replaces NVML with D3DKMT adapter perf data (`D3DKMTEnumAdapters2` + `D3DKMTQueryAdapterInfo(KMTQAITYPE_ADAPTERPERFDATA)`, `windows` feature `Wdk_Graphics_Direct3D`): `nvml.dll` cost ~19 MB Private Bytes (21 MB vs limit 10 MB). `nvml-wrapper`, `Error::Nvml` and `SetDefaultDllDirectories` are removed; user approved.
+2026-11-26 – D3DKMT: init enumerates once, keeps the first adapter with temperature > 0 (may be the iGPU on a dual-GPU laptop; selection at stage 10) and closes the rest; `Temperature` is tenths of °C, rounded to nearest whole °C; read error or 0 closes the adapter; no adapter at start means no retries (re-init pacing only for a source that worked before). `Error::Gpu(&'static str)` covers non-status failures.
+2026-11-26 – GPU (stage 6): Windows Sandbox check of FR-6 AC1/AC5 skipped by the user; to be done with the FR-9 AC4 Sandbox run. One-hour measurement of the D3DKMT build: Private Bytes 2.2 MB, CPU 0, GDI 23, handles stable at 189.

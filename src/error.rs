@@ -4,12 +4,15 @@ use std::fmt;
 #[derive(Debug)]
 pub enum Error {
     Windows(windows::core::Error),
+    /// GPU source problem that is not an OS status.
+    Gpu(&'static str),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Windows(e) => write!(f, "windows error: {e}"),
+            Error::Gpu(e) => write!(f, "gpu error: {e}"),
         }
     }
 }
@@ -19,5 +22,15 @@ impl std::error::Error for Error {}
 impl From<windows::core::Error> for Error {
     fn from(e: windows::core::Error) -> Self {
         Error::Windows(e)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fr_6_gpu_error_display() {
+        assert_eq!(Error::Gpu("x").to_string(), "gpu error: x");
     }
 }

@@ -26,7 +26,7 @@ One role: the person who runs the program on their own PC. No accounts, no netwo
 **MVP (in scope)**
 
 - Four icons: CPU load (%), RAM used (%), GPU temperature (°C), battery of one Bluetooth LE device (%).
-- GPU: NVIDIA only (NVML). The author's GPU is NVIDIA.
+- GPU: temperature from D3DKMT adapter perf data (any vendor whose driver reports it; verified on NVIDIA).
 - Timer and stopwatch: one separate icon, time chosen from the menu, Windows notification at the end.
 - Menu: toggle each icon, autostart, exit.
 - Settings in one file under `%APPDATA%`; autostart via the current user's `Run` registry key.
@@ -104,11 +104,11 @@ Acceptance criteria:
 
 ### FR-6 GPU temperature (stage 6)
 
-- AC1: `Nvml::init()` once at start. Failure: source disabled, one log line, icon hidden, no dialogs.
-- AC2: store only `Nvml`; take `device_by_index(0)` on every read; `temperature(TemperatureSensor::Gpu)` every 2 s.
-- AC3: read error (e.g. during a driver update) shows «–» and re-initialization happens at most once per minute.
+- AC1: once at start `D3DKMTEnumAdapters2`, then `D3DKMTQueryAdapterInfo(KMTQAITYPE_ADAPTERPERFDATA)` per adapter; the first adapter with temperature > 0 is kept open, all others are closed at once. No such adapter: source disabled, one INFO log line, icon hidden, no dialogs, no retries.
+- AC2: store only the kept adapter handle; every 2 s query `D3DKMT_ADAPTER_PERFDATA.Temperature` (tenths of °C, shown rounded to whole °C); the handle is closed on drop (no leaks).
+- AC3: read error or temperature 0 (e.g. during a driver update) closes the adapter, shows «–», and re-initialization (full re-enumeration) happens at most once per minute. Applies only to a source that worked before.
 - AC4: access goes through a small trait `GpuTemp` so the logic is tested with a fake: normal read, read error («–»), init error (icon hidden), retry pacing.
-- AC5 (manual): matches the driver panel or HWiNFO; no NVIDIA (or Windows Sandbox) means no icon and no errors; Private Bytes after loading `nvml.dll` still ≤ 10 MB (first place where NFR-1 can fail).
+- AC5 (manual): matches the driver panel or HWiNFO; no adapter with a temperature (or Windows Sandbox) means no icon and no errors; Private Bytes with the GPU source on still ≤ 10 MB (NVML cost ~19 MB, which is why D3DKMT is used).
 
 ### FR-7 Bluetooth LE battery (stage 7)
 
@@ -154,7 +154,7 @@ Nothing leaves the machine. No telemetry.
 | --- | --- | --- | --- |
 | CPU load | `GetSystemTimes` | No | 4 |
 | RAM | `GlobalMemoryStatusEx` | No | 4 |
-| GPU temperature (NVIDIA) | NVML, `nvml.dll` from the driver, crate `nvml-wrapper`, loaded at runtime | No | 6 |
+| GPU temperature | D3DKMT (`gdi32.dll`): `D3DKMTEnumAdapters2`, `D3DKMTQueryAdapterInfo` | No | 6 |
 | BLE battery | GATT Battery Service, subscription to notifications | No | 7 |
 | Timer, stopwatch | internal | No | 5 |
 | Theme | registry value `SystemUsesLightTheme` | No | 3 |
@@ -190,7 +190,7 @@ Security: no network, no secrets, no elevation (`asInvoker`). DPI awareness PerM
 - [ ] After `taskkill /f /im explorer.exe` and starting Explorer, icons return by themselves
 - [ ] Digits readable at 100%, 150%, 200%, light and dark theme
 - [ ] Mouse battery updates and matches "Settings – Bluetooth"; on disconnect the icon shows «–» and does not crash
-- [ ] On a PC without an NVIDIA GPU the GPU icon is simply hidden
+- [ ] If no adapter reports a temperature, the GPU icon is simply hidden
 - [ ] Works on clean Windows 10 and Windows 11 without admin rights
 - [ ] A week of use without crashes or memory growth
 
@@ -230,7 +230,7 @@ src/sources/       cpu.rs, mem.rs, gpu.rs, ble.rs, timer.rs
 Assumptions accepted by the user on 2026-11-24 (also in `docs/decisions.md`):
 
 - UI language is Russian only; texts live in a resource file.
-- The author's GPU is NVIDIA; AMD is after MVP.
+- Verified on an NVIDIA GPU; vendor-specific APIs (NVML/ADLX) are after MVP.
 - This SPEC is in English; stages are numbered 1–9 as in the original plan, stage 1 is manual.
 
 Default technical decisions (change only through `docs/questions.md`):
@@ -241,7 +241,7 @@ Default technical decisions (change only through `docs/questions.md`):
 | Threads | Window, icons, CPU/RAM/GPU polling on the main thread; Bluetooth on one background thread, result via `PostMessageW` | WinRT async calls take seconds and events arrive on a pool thread; the main thread must not block |
 | Drawing | GDI through `windows`, no extra crates | Already in the system |
 | CPU and RAM | `GetSystemTimes`, `GlobalMemoryStatusEx`, no `sysinfo` | Two calls instead of a heavy dependency |
-| GPU NVIDIA | `nvml-wrapper` (loads `nvml.dll` at runtime) | No dll means the source is off, no errors |
+| GPU temperature | D3DKMT via the `windows` crate (`Wdk_Graphics_Direct3D`) | No new dependency, ~0 MB; no adapter with a temperature means the source is off, no errors |
 | Config | `serde` + `toml` | Readable file, standard crates |
 | Autostart | `windows-registry`, HKCU Run | No admin |
 | Timer notification | Tray balloon (`NIF_INFO`) | No extra crate or app registration |

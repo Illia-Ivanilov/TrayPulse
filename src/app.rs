@@ -2,6 +2,7 @@
 
 use crate::error::Error;
 use crate::render::{self, OwnedIcon};
+use crate::sources::gpu::Gpu;
 use crate::sources::timer::{self, Mode, Timer};
 use crate::sources::{cpu, mem};
 use crate::tray::{self, WM_TRAY};
@@ -92,7 +93,7 @@ impl MenuCommand {
 }
 
 /// Menu entries `(command id, text, checked)`; id 0 is a separator.
-pub fn menu_items(visible: [bool; 3]) -> Vec<(u16, String, bool)> {
+pub fn menu_items(visible: [bool; 4]) -> Vec<(u16, String, bool)> {
     let mut items = vec![(
         MenuCommand::Stopwatch.id(),
         text::MENU_STOPWATCH.into(),
@@ -209,10 +210,12 @@ pub enum Metric {
     Cpu,
     Ram,
     Timer,
+    /// Appended last so the timer keeps id 3 (pinned icons are identified by `uID`).
+    Gpu,
 }
 
 impl Metric {
-    pub const ALL: [Metric; 3] = [Metric::Cpu, Metric::Ram, Metric::Timer];
+    pub const ALL: [Metric; 4] = [Metric::Cpu, Metric::Ram, Metric::Timer, Metric::Gpu];
 
     /// `uID` of the tray icon (FR-1.2: one per metric); never 0.
     pub const fn id(self) -> u32 {
@@ -231,10 +234,12 @@ pub struct Slot {
 
 /// State reachable from the window procedure; `slots` is indexed by `Metric as usize`.
 pub struct State {
-    pub slots: [Slot; 3],
+    pub slots: [Slot; 4],
     pub style: Style,
     cpu: cpu::Cpu,
     timer: Timer,
+    /// `None` when no GPU adapter reports a temperature; the GPU slot then stays hidden (FR-6 AC1).
+    gpu: Option<Gpu>,
     /// Last read of each source failed; logged only on the ok-to-error transition.
     cpu_failed: bool,
     mem_failed: bool,
@@ -262,13 +267,43 @@ impl State {
                     render::format_value(Some(0)),
                     text::timer_tip(true, false, "0:00"),
                 )?,
+                Slot {
+                    visible: false,
+                    ..slot(Metric::Gpu, render::format_value(None), text::gpu_tip(None))?
+                },
             ],
             style,
             cpu: cpu::Cpu::default(),
             timer: Timer::new(Mode::Stopwatch),
+            gpu: None,
             cpu_failed: false,
             mem_failed: false,
         })
+    }
+
+    /// Enables the GPU source and makes its icon visible.
+    pub fn set_gpu(&mut self, gpu: Gpu) {
+        self.gpu = Some(gpu);
+        self.slots[Metric::Gpu as usize].visible = true;
+    }
+
+    /// Polls the GPU (paced by `Gpu`) and shows the value; no-op without a GPU source.
+    pub fn gpu_to(
+        &mut self,
+        now: Instant,
+        apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) {
+        let Some(v) = self.gpu.as_mut().and_then(|g| g.poll(now, log_read_error)) else {
+            return;
+        };
+        if let Err(e) = self.update_to(
+            Metric::Gpu,
+            render::format_value(v),
+            text::gpu_tip(v),
+            apply,
+        ) {
+            log::log("ERROR", &e.to_string());
+        }
     }
 
     /// Flips the metric's visibility and returns the new value. `None` if refused: the last
@@ -297,6 +332,9 @@ impl State {
         );
         self.report(hwnd, Metric::Ram, mem.map(|m| m.load), tip);
 
+        self.gpu_to(Instant::now(), |id, icon, tip| {
+            tray::modify(hwnd, id, icon, tip)
+        });
         self.refresh_timer(hwnd);
     }
 
@@ -730,7 +768,7 @@ mod tests {
 
     #[test]
     fn fr_5_ac4_menu_items_order() {
-        let items = menu_items([true, false, true]);
+        let items = menu_items([true, false, true, true]);
         let shape: Vec<(u16, &str, bool)> =
             items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
         let mut expected = vec![(4, "Секундомер", false)];
@@ -804,7 +842,94 @@ mod tests {
         assert_ne!(Metric::Cpu.id(), Metric::Ram.id());
         assert_ne!(Metric::Cpu.id(), Metric::Timer.id());
         assert_ne!(Metric::Ram.id(), Metric::Timer.id());
+        assert_eq!(Metric::Timer.id(), 3);
         assert!(Metric::ALL.iter().all(|m| m.id() != 0));
+        assert!(
+            Metric::ALL
+                .iter()
+                .all(|a| Metric::ALL.iter().filter(|b| a.id() == b.id()).count() == 1)
+        );
+    }
+
+    /// Scripted GPU source: results are popped in order; an empty queue is an error.
+    struct FakeGpu(std::collections::VecDeque<Option<u32>>);
+
+    impl crate::sources::gpu::GpuTemp for FakeGpu {
+        fn read(&mut self) -> Result<u32, Error> {
+            self.0.pop_front().flatten().ok_or(Error::Gpu("fake"))
+        }
+        fn reinit(&mut self) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    fn state_with_gpu(reads: &[Option<u32>]) -> State {
+        let mut state = State::new().expect("state");
+        state.set_gpu(Gpu::new(
+            Box::new(FakeGpu(reads.iter().copied().collect())),
+            crate::sources::gpu::GPU_INTERVAL,
+            crate::sources::gpu::GPU_RETRY,
+        ));
+        state
+    }
+
+    #[test]
+    fn fr_6_ac1_init_error_hides_icon() {
+        let _g = render::gdi_lock();
+        let mut state = State::new().expect("state");
+        assert!(!state.slots[Metric::Gpu as usize].visible);
+        let t0 = Instant::now();
+        for n in 0..10 {
+            state.gpu_to(t0 + Duration::from_secs(n), |_, _, _| {
+                panic!("apply without a GPU source")
+            });
+        }
+        let other = Style {
+            color: state.style.color ^ 0xFF_FFFF,
+            ..state.style
+        };
+        let mut calls = 0;
+        state
+            .restyle_to(other, |id, _, _| {
+                assert_ne!(id, Metric::Gpu.id());
+                calls += 1;
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn fr_6_ac4_fake_read_shows_value() {
+        let _g = render::gdi_lock();
+        let mut state = state_with_gpu(&[Some(54), Some(54), Some(55)]);
+        assert!(state.slots[Metric::Gpu as usize].visible);
+        let t0 = Instant::now();
+        let (mut redraws, mut shown) = (0, vec![]);
+        for i in 0..3 {
+            let before = state.slots[Metric::Gpu as usize].icon.handle();
+            state.gpu_to(t0 + Duration::from_secs(i * 2), |_, _, _| Ok(()));
+            let slot = &state.slots[Metric::Gpu as usize];
+            redraws += u32::from(slot.icon.handle() != before);
+            shown.push(slot.text.clone());
+        }
+        assert_eq!(shown, ["54", "54", "55"]);
+        assert_eq!(redraws, 2);
+        assert_eq!(state.slots[Metric::Gpu as usize].tip, "GPU: 55 °C");
+    }
+
+    #[test]
+    fn fr_6_ac3_fake_error_shows_dash() {
+        let _g = render::gdi_lock();
+        let mut state = state_with_gpu(&[Some(54), None]);
+        let t0 = Instant::now();
+        state.gpu_to(t0, |_, _, _| Ok(()));
+        assert_eq!(state.slots[Metric::Gpu as usize].text, "54");
+        state.gpu_to(t0 + Duration::from_secs(2), |_, _, _| Ok(()));
+        let slot = &state.slots[Metric::Gpu as usize];
+        assert_eq!(slot.text, render::NO_VALUE);
+        assert_eq!(slot.tip, "GPU: –");
+        assert!(slot.visible);
     }
 
     #[test]
