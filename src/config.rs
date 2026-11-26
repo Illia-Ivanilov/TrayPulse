@@ -2,6 +2,9 @@
 
 use crate::error::Error;
 use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 pub const MIN_POLL_MS: u32 = 500;
 pub const MAX_POLL_MS: u32 = 10_000;
@@ -79,9 +82,180 @@ pub fn to_toml(c: &Config) -> Result<String, Error> {
     toml::to_string(c).map_err(|_| Error::Config("cannot serialize settings"))
 }
 
+/// `base\traypulse\config.toml`.
+pub fn path_in(base: &Path) -> PathBuf {
+    base.join("traypulse").join("config.toml")
+}
+
+/// `%APPDATA%\traypulse\config.toml`; `None` when the variable is unset.
+pub fn default_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|b| path_in(Path::new(&b)))
+}
+
+/// Reads the settings; never fails. Messages passed to `log` start with the
+/// level ("WARN" / "ERROR") so the caller can forward them as they are.
+pub fn load(path: &Path, mut log: impl FnMut(&str)) -> Config {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Config::default(),
+        Err(e) => {
+            // May be locked rather than corrupt: leave the file alone.
+            log(&format!("ERROR cannot read settings: {e}"));
+            return Config::default();
+        }
+    };
+    let raw = std::str::from_utf8(&bytes)
+        .map_err(|e| e.to_string())
+        .and_then(|s| toml::from_str::<Config>(s).map_err(|e| e.to_string()));
+    match raw {
+        Ok(raw) => {
+            let c = raw.clone().clamped();
+            if c != raw {
+                log("WARN settings out of range, values clamped");
+            }
+            c
+        }
+        Err(e) => {
+            let bad = path.with_extension("toml.bad");
+            match fs::rename(path, &bad) {
+                Ok(()) => log(&format!("ERROR corrupt settings moved to .bad: {e}")),
+                Err(r) => log(&format!("ERROR corrupt settings ({e}); rename failed: {r}")),
+            }
+            Config::default()
+        }
+    }
+}
+
+/// Writes via a temp file in the same folder, then renames over the target.
+pub fn save(path: &Path, c: &Config) -> Result<(), Error> {
+    let text = to_toml(c)?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    let mut f = fs::File::create(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_dir(test: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("traypulse-test-{}-{test}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn fr_8_ac1_path_in_base() {
+        let p = path_in(Path::new("C:\\x"));
+        assert!(p.ends_with(Path::new("traypulse").join("config.toml")));
+        assert!(p.starts_with("C:\\x"));
+    }
+
+    #[test]
+    fn fr_8_ac1_default_path_follows_appdata() {
+        let want = std::env::var_os("APPDATA").map(|b| path_in(Path::new(&b)));
+        assert_eq!(default_path(), want);
+    }
+
+    #[test]
+    fn fr_8_ac2_missing_file_gives_defaults() {
+        let dir = temp_dir("missing");
+        let mut calls = 0;
+        let c = load(&dir.join("config.toml"), |_| calls += 1);
+        assert_eq!((c, calls), (Config::default(), 0));
+        assert!(!dir.exists());
+    }
+
+    fn sample() -> Config {
+        Config {
+            poll_interval_ms: 750,
+            timer_minutes: vec![3, 90],
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn fr_8_ac3_save_load_round_trip() {
+        let dir = temp_dir("roundtrip");
+        let p = dir.join("sub").join("config.toml");
+        save(&p, &sample()).expect("save");
+        assert_eq!(load(&p, |_| panic!("no log")), sample());
+        assert!(!p.with_extension("toml.tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_8_ac3_save_replaces_existing() {
+        let dir = temp_dir("replace");
+        let p = dir.join("config.toml");
+        save(&p, &Config::default()).expect("first");
+        save(&p, &sample()).expect("second");
+        assert_eq!(load(&p, |_| panic!("no log")), sample());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_8_ac3_partial_file_on_disk_gets_defaults() {
+        let dir = temp_dir("partial");
+        fs::create_dir_all(&dir).expect("dir");
+        let p = dir.join("config.toml");
+        fs::write(&p, "poll_interval_ms = 2000").expect("write");
+        let c = load(&p, |_| panic!("no log"));
+        assert_eq!(c.poll_interval_ms, 2000);
+        assert_eq!(c.timer_minutes, Config::default().timer_minutes);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_8_ac2_corrupt_file_renamed_to_bad() {
+        let dir = temp_dir("corrupt");
+        fs::create_dir_all(&dir).expect("dir");
+        let p = dir.join("config.toml");
+        let bad = dir.join("config.toml.bad");
+        let first: &[u8] = &[0xff, 0xfe, 0x00, b'[', b'[', b'['];
+        fs::write(&p, first).expect("write");
+        let mut lines = Vec::new();
+        assert_eq!(load(&p, |m| lines.push(m.to_string())), Config::default());
+        assert!(!p.exists());
+        assert_eq!(fs::read(&bad).expect("bad"), first);
+        assert_eq!(lines.len(), 1);
+        fs::write(&p, "[[[").expect("write");
+        load(&p, |_| {});
+        assert_eq!(fs::read(&bad).expect("bad"), b"[[[");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_8_ac2_bad_values_clamped_from_file() {
+        let dir = temp_dir("clamp");
+        fs::create_dir_all(&dir).expect("dir");
+        let p = dir.join("config.toml");
+        fs::write(&p, "poll_interval_ms = 1").expect("write");
+        let mut lines = Vec::new();
+        let c = load(&p, |m| lines.push(m.to_string()));
+        assert_eq!(c.poll_interval_ms, 500);
+        assert!(p.exists() && !dir.join("config.toml.bad").exists());
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("WARN"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_8_ac3_save_to_unwritable_path_is_error() {
+        let dir = temp_dir("cfg-unwritable");
+        fs::create_dir_all(&dir).expect("dir");
+        let blocker = dir.join("file");
+        fs::write(&blocker, "x").expect("blocker");
+        assert!(save(&blocker.join("config.toml"), &Config::default()).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn fr_8_ac1_defaults_match_previous_constants() {
