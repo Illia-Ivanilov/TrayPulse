@@ -194,14 +194,21 @@ Three MRs, each under ~450 changed lines:
 
 ## Check by hand (the stage is not closed without the user's confirmation)
 
+Final list for FR-8 AC5 (S8-T8). Use the release exe unless stated.
+
 - [ ] No `%APPDATA%\traypulse\config.toml`: the program starts with all defaults and creates no file; hiding «RAM» creates the file with `ram = false`.
 - [ ] Icon choice survives a reboot (sign out/in or restart) (AC5).
 - [ ] Hand-edited `timer_minutes = [1, 2]` and `poll_interval_ms = 100`: after restart the menu shows two timers, CPU updates about twice a second (clamped to 500 ms), no crash.
-- [ ] Hand-corrupted `config.toml` (e.g. `[[[`): program starts with defaults, file renamed to `config.toml.bad`, one ERROR line in the log, no dialog (AC5).
+- [ ] Hand-corrupted `config.toml` (e.g. `[[[`): program starts with defaults, file renamed to `config.toml.bad`, one ERROR line in the log, no crash, no dialog (AC5).
 - [ ] «Автозапуск» checked writes `traypulse` = `"<path>\traypulse.exe"` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (check in `regedit`); after sign-in the program starts (AC5); unchecking removes the value.
+- [ ] Autostart enabled from a debug run (`cargo run`) writes the `target\debug\traypulse.exe` path; uncheck it afterwards.
 - [ ] Value deleted in `regedit` while the program runs: the next menu open shows the box unchecked (real registry state, AC4). Value pointing to another exe: shown unchecked (Q4).
-- [ ] Startup entry appears in Task Manager › Startup apps as `traypulse` (and disabling it there does not crash the program; the checkbox still shows the `Run` value, see risks).
-- [ ] Release exe size and Private Bytes before/after stage 8 recorded; after one hour Private Bytes ≤ 10 MB, idle CPU < 0.5 %, handle and GDI counts flat (NFR-1, NFR-2).
+- [ ] Task Manager > Startup apps lists `traypulse`; disabling it there does not crash the program and does not change the `Run` value, so the checkbox stays checked. Known limitation (see risks), not a defect.
+
+## One-hour numbers to collect (deferred until after stage 9, per the user)
+
+- Release exe size and Private Bytes before and after stage 8 (end of S8-T8: exe 541 184 bytes, Private Bytes 1 900 544 after 60 s, 154 handles, scratch APPDATA, menu not opened).
+- After one hour: Private Bytes <= 10 MB, idle CPU < 0.5 %, handle and GDI counts flat (NFR-1, NFR-2).
 
 ## Acceptance coverage
 
