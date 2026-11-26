@@ -1,5 +1,7 @@
 //! User-facing texts (Russian, see docs/decisions.md). No literals in logic code.
 
+use crate::sources::mouse::MouseState;
+
 /// Context menu item that quits the app.
 pub const MENU_EXIT: &str = "Выход";
 
@@ -54,6 +56,16 @@ pub fn gpu_tip(v: Option<u32>) -> String {
     }
 }
 
+/// Tooltip of the mouse icon; `None` means the dongle was lost.
+pub fn mouse_tip(s: Option<MouseState>) -> String {
+    match s {
+        Some(m) if !m.connected => "Мышь: спит".into(),
+        Some(m) if m.charging => format!("Мышь: {}%, заряжается", m.percent),
+        Some(m) => format!("Мышь: {}%", m.percent),
+        None => format!("Мышь: {}", crate::render::NO_VALUE),
+    }
+}
+
 const TIMER_LABEL: &str = "Таймер";
 const STOPWATCH_LABEL: &str = "Секундомер";
 const PAUSED_SUFFIX: &str = " (пауза)";
@@ -96,6 +108,22 @@ mod tests {
     fn fr_3_cpu_tip_format() {
         assert_eq!(cpu_tip(Some(7)), "CPU: 7 %");
         assert_eq!(cpu_tip(None), "CPU: –");
+    }
+
+    #[test]
+    fn fr_7_mouse_tip_format() {
+        let m = |percent, connected, charging| {
+            Some(MouseState {
+                connected,
+                percent,
+                charging,
+            })
+        };
+        assert_eq!(mouse_tip(m(40, true, false)), "Мышь: 40%");
+        assert_eq!(mouse_tip(m(100, true, true)), "Мышь: 100%, заряжается");
+        assert_eq!(mouse_tip(m(40, false, true)), "Мышь: спит");
+        assert_eq!(mouse_tip(None), "Мышь: –");
+        assert!(mouse_tip(m(100, true, true)).encode_utf16().count() <= 127);
     }
 
     #[test]

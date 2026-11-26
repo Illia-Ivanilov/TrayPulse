@@ -12,6 +12,7 @@ mod tray;
 use app::{Event, MenuCommand, Metric, State};
 use error::Error;
 use sources::gpu;
+use sources::mouse::{self, MouseThread, Update};
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
@@ -64,7 +65,8 @@ impl Drop for SingleInstance {
 /// Runs `f` on the state taken out of `STATE`, then puts it back. Nothing stays borrowed during
 /// `f`, so a message dispatched while `Shell_NotifyIconW` waits for Explorer re-enters `wnd_proc`
 /// safely. Returns false (and does not run `f`) when the state is taken; the caller decides
-/// whether to drop the message or repost it.
+/// whether to drop the message or repost it. `f` must not pump posted messages (no message loop,
+/// no `PeekMessage`): the `WM_APP_MOUSE` repost would be redelivered at once and busy-loop.
 fn with_state(f: impl FnOnce(&mut State)) -> bool {
     let Some(mut s) = STATE.take() else {
         return false;
@@ -190,6 +192,32 @@ unsafe extern "system" fn wnd_proc(
             }
             return LRESULT(0);
         }
+        Some(Event::Mouse(Update::Absent)) => {
+            log::log(
+                "INFO",
+                "mouse source: dongle not found, searching every 60 s",
+            );
+            return LRESULT(0);
+        }
+        Some(Event::Mouse(u)) => {
+            let done = with_state(|s| {
+                let shown = s.mouse_to(u, |id, icon, tip| tray::modify(hwnd, id, icon, tip));
+                if shown {
+                    let slot = &mut s.slots[Metric::Mouse as usize];
+                    if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
+                        log::log("ERROR", &e.to_string());
+                        // Hidden again: the next update retries the first show.
+                        slot.visible = false;
+                    }
+                }
+            });
+            // Dock/undock reports come only once, so a dropped one would leave a stale icon.
+            if !done {
+                // SAFETY: our own window; the message is the one received unchanged.
+                let _ = unsafe { PostMessageW(Some(hwnd), msg, wparam, lparam) };
+            }
+            return LRESULT(0);
+        }
         None => {}
     }
     if msg == WM_DESTROY {
@@ -266,6 +294,26 @@ fn run() -> Result<(), Error> {
         // Not fatal: icons stay «–».
         log::log("ERROR", &windows::core::Error::from_thread().to_string());
     }
+    // After `STATE` is set, so an early update is not reposted in a loop. Dropped after the
+    // loop (window gone, late posts fail silently): sets the stop event and joins.
+    let hwnd_raw = hwnd.0 as isize;
+    let _mouse = match MouseThread::spawn(move |u| {
+        // SAFETY: plain post to our window handle; fails silently once it is destroyed.
+        let _ = unsafe {
+            PostMessageW(
+                Some(HWND(hwnd_raw as _)),
+                app::WM_APP_MOUSE,
+                WPARAM(mouse::encode(u)),
+                LPARAM(0),
+            )
+        };
+    }) {
+        Ok(t) => Some(t),
+        Err(e) => {
+            log::log("ERROR", &e.to_string());
+            None
+        }
+    };
     let mut msg = MSG::default();
     // SAFETY: standard message loop; `msg` is a valid out pointer. Returns 0 on WM_QUIT, -1 on error.
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {

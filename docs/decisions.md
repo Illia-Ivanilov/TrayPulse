@@ -43,4 +43,5 @@ One line each: date – decision – reason.
 2026-11-26 – Mouse (stage 7): `MOUSE_INTERVAL = 60 s` (GET 0x05 poll and dongle re-search) is a `const` in `src/sources/mouse.rs` until config at stage 8.
 2026-11-26 – Mouse (stage 7, Q4): no dongle at start posts `Absent` once (icon hidden, one INFO line); the thread keeps searching every `MOUSE_INTERVAL` because the dongle is removable. Read errors post `Lost` and log once per failure streak (a streak ends with the next parsed report).
 2026-11-26 – Mouse (stage 7, Q5): pacing by the `WaitForMultipleObjects` timeout; GET 0x05 goes out on wait timeout, 60 s after the last report 4, not on a wall-clock grid.
+2026-11-26 – Icon colours (Q1, S7-T5) are 0xRRGGBB for the ARGB DIB, not `COLORREF`; the earlier `COLORREF` wording is superseded (a `COLORREF` would swap R and B).
 2026-11-26 – Mouse (stage 7): `Lost` while the icon is still hidden shows it as «–» (tooltip «Мышь: –»), because the dongle was opened, so it exists; only `Absent` keeps the icon hidden. After `Absent` a failure right after a successful reopen stays quiet (no `Lost`, no log) by design.
