@@ -1,9 +1,11 @@
 # Stage 6 – GPU temperature (FR-6)
 
-Source: `docs/SPEC.md` §2 (fourth icon, GPU temperature in °C, NVIDIA only via NVML), FR-6 AC1–AC5, §6 Integrations (NVML, `nvml.dll` from the driver, crate `nvml-wrapper`, loaded at runtime, no admin), §7 NFR-1 (Private Bytes ≤ 10 MB, "first place where NFR-1 can fail"), NFR-7 (DLLs loaded dynamically) and performance rules (GPU every 2 s, redraw only if the shown value changed), §8 Testing (`GpuTemp` with a fake), §8 "MVP is done when" (no NVIDIA → GPU icon simply hidden), §9 Stages (row 6), §10 Default decisions (GPU NVIDIA: `nvml-wrapper`).
+Source: `docs/SPEC.md` §2 (fourth icon, GPU temperature in °C; originally NVIDIA only via NVML, now D3DKMT, see S6-T5), FR-6 AC1–AC5, §6 Integrations (NVML, `nvml.dll` from the driver, crate `nvml-wrapper`, loaded at runtime, no admin), §7 NFR-1 (Private Bytes ≤ 10 MB, "first place where NFR-1 can fail"), NFR-7 (DLLs loaded dynamically) and performance rules (GPU every 2 s, redraw only if the shown value changed), §8 Testing (`GpuTemp` with a fake), §8 "MVP is done when" (no NVIDIA → GPU icon simply hidden), §9 Stages (row 6), §10 Default decisions (GPU NVIDIA: `nvml-wrapper`).
 Starting point: three slots `[Slot; 3]` (`Metric::{Cpu, Ram, Timer}`, ids 1, 2, 3 = `self as u32 + 1`); `State::new()` builds every slot visible; `State::tick` (1 s, `POLL_TIMER_ID`) samples CPU and RAM through `note` (logs only the ok→error transition) and `report`/`update_to` (redraw only on a text change, `apply` only on a text or tip change); `State::timer_to(now, apply)` is the testable pattern for a source driven by `Instant`. `Error` has one variant `Windows`. `main::run` adds visible slots, `WM_DESTROY` deletes every `Metric::ALL` id, `menu_items(visible: [bool; 3])`. `Cargo.toml` has only `windows` (with `Win32_System_LibraryLoader`, `Win32_System_SystemInformation`). No `src/sources/gpu.rs`.
 
 Out of this stage (do not add): vendor-specific APIs (NVML/ADLX, after MVP), GPU selection (stage 10), other GPU metrics (load, fan, power), a GPU temperature threshold or colour, a «GPU» menu checkbox unless Q2 says so, saving GPU visibility or intervals to a config file (FR-8), retry when no adapter was found at start (AC1: source disabled), a settings window.
+
+> History: the NVML wording in S6-T1, Q1, Q3 and Risks below is superseded by S6-T5 (D3DKMT) and kept as a record.
 
 ## New dependencies / `windows` features
 
@@ -104,7 +106,7 @@ One MR, `feat/fr-6-gpu-temp`, tasks S6-T1 … S6-T4, estimated ~430 changed line
 
 - [ ] Fourth icon shows the GPU temperature; tooltip «GPU: N °C»; value matches the driver panel or HWiNFO (FR-6 AC5).
 - [ ] The value changes no faster than every 2 s; the icon does not flicker when the temperature is stable.
-- [ ] Windows Sandbox or a PC without an adapter reporting a temperature: three icons only, no dialog, exactly one log line about the disabled GPU source (FR-6 AC1, AC5).
+- [ ] Windows Sandbox or a PC without an adapter reporting a temperature: three icons only, no dialog, exactly one log line about the disabled GPU source (FR-6 AC1, AC5). SKIPPED by the user on 2026-11-26; AC1 is covered by `fr_6_ac1_init_error_hides_icon` only. Revisit at FR-9 AC4 (release exe in Sandbox).
 - [ ] Explorer restart brings back all four icons; «Выход» removes all four.
 - [ ] hAdapter closed: handle count / GDI flat over time (GetProcessHandleCount does not see D3DKMT handles, so the unit test cannot catch a missing D3DKMTCloseAdapter).
 - [ ] The timer icon keeps its pinned position after the update (id 3 unchanged).
