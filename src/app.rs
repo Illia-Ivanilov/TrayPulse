@@ -9,6 +9,7 @@ use crate::sources::timer::{self, Mode, Timer};
 use crate::sources::{cpu, mem};
 use crate::tray::{self, WM_TRAY};
 use crate::{log, text, theme};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
@@ -271,12 +272,15 @@ pub struct State {
     cpu_failed: bool,
     mem_failed: bool,
     pub config: Config,
+    /// Where `save_config` writes; `None` when `APPDATA` is unset.
+    pub config_path: Option<PathBuf>,
 }
 
 impl State {
     pub fn new(config: Config) -> Result<State, Error> {
         let style = current_style();
         let shown = render::format_value(None);
+        let icons = config.icons.clone();
         let slot = |m: Metric, shown: String, tip: String| -> Result<Slot, Error> {
             Ok(Slot {
                 id: m.id(),
@@ -289,8 +293,14 @@ impl State {
         };
         Ok(State {
             slots: [
-                slot(Metric::Cpu, shown.clone(), text::cpu_tip(None))?,
-                slot(Metric::Ram, shown, text::ram_tip(None, 0, 0))?,
+                Slot {
+                    visible: icons.cpu,
+                    ..slot(Metric::Cpu, shown.clone(), text::cpu_tip(None))?
+                },
+                Slot {
+                    visible: icons.ram,
+                    ..slot(Metric::Ram, shown, text::ram_tip(None, 0, 0))?
+                },
                 slot(
                     Metric::Timer,
                     render::format_value(Some(0)),
@@ -316,6 +326,7 @@ impl State {
             cpu_failed: false,
             mem_failed: false,
             config,
+            config_path: None,
         })
     }
 
@@ -385,8 +396,27 @@ impl State {
         if slot.visible && shown == 1 {
             return None;
         }
-        slot.visible = !slot.visible;
-        Some(slot.visible)
+        let show = !slot.visible;
+        self.set_visible(metric, show);
+        Some(show)
+    }
+
+    /// Sets the slot's visibility and mirrors it into the config (CPU and RAM only).
+    pub fn set_visible(&mut self, metric: Metric, visible: bool) {
+        self.slots[metric as usize].visible = visible;
+        match metric {
+            Metric::Cpu => self.config.icons.cpu = visible,
+            Metric::Ram => self.config.icons.ram = visible,
+            _ => {}
+        }
+    }
+
+    /// Saves the config to `config_path`; an error is logged, never shown.
+    pub fn save_config(&self) {
+        let Some(p) = &self.config_path else { return };
+        if let Err(e) = config::save(p, &self.config) {
+            log::log("ERROR", &format!("cannot save settings: {e}"));
+        }
     }
 
     /// Samples CPU and RAM and updates both icons. A failed read shows «–» and is logged once.
@@ -1011,6 +1041,72 @@ mod tests {
         assert!(state.slots[Metric::Timer as usize].visible);
         assert_eq!(state.toggle(Metric::Cpu), Some(true));
         assert_eq!(state.toggle(Metric::Ram), Some(true));
+    }
+
+    fn temp_cfg(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("traypulse-test-{}-app-{name}", std::process::id()))
+    }
+
+    #[test]
+    fn fr_8_ac1_state_applies_visible_icons() {
+        let _g = render::gdi_lock();
+        let mut config = Config::default();
+        config.icons.cpu = false;
+        let mut state = State::new(config).expect("state");
+        assert!(!state.slots[Metric::Cpu as usize].visible);
+        assert!(state.slots[Metric::Ram as usize].visible);
+        assert!(state.slots[Metric::Timer as usize].visible);
+        let mut ids = Vec::new();
+        let mut style = state.style;
+        style.color = (style.color + 1) & 0x00FF_FFFF;
+        state
+            .restyle_to(style, |id, _, _| {
+                ids.push(id);
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(ids.len(), 2);
+        assert!(!ids.contains(&Metric::Cpu.id()));
+    }
+
+    #[test]
+    fn fr_8_ac3_toggle_updates_config() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        assert_eq!(state.toggle(Metric::Ram), Some(false));
+        assert!(!state.config.icons.ram);
+        assert_eq!(state.toggle(Metric::Ram), Some(true));
+        assert!(state.config.icons.ram);
+    }
+
+    #[test]
+    fn fr_8_ac3_refused_toggle_keeps_config() {
+        let _g = render::gdi_lock();
+        let mut config = Config::default();
+        config.icons.cpu = false;
+        config.icons.ram = false;
+        let mut state = State::new(config.clone()).expect("state");
+        // Only CPU is visible now: the last visible icon.
+        state.set_visible(Metric::Timer, false);
+        state.set_visible(Metric::Cpu, true);
+        let before = state.config.clone();
+        assert_eq!(state.toggle(Metric::Cpu), None);
+        assert_eq!(state.config, before);
+    }
+
+    #[test]
+    fn fr_8_ac3_toggle_then_save_round_trip() {
+        let _g = render::gdi_lock();
+        let dir = temp_cfg("save");
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = config::path_in(&dir);
+        let mut state = State::new(Config::default()).expect("state");
+        state.config_path = Some(path.clone());
+        assert_eq!(state.toggle(Metric::Cpu), Some(false));
+        state.save_config();
+        let c = config::load(&path, |_, _| panic!("no log"));
+        assert!(!c.icons.cpu && c.icons.ram);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

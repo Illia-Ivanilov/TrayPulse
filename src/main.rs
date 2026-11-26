@@ -165,17 +165,19 @@ unsafe extern "system" fn wnd_proc(
             } else {
                 Metric::Ram
             };
-            with_state(|s| match s.toggle(metric) {
-                Some(true) => {
-                    let slot = &mut s.slots[metric as usize];
+            with_state(|s| {
+                let Some(show) = s.toggle(metric) else { return };
+                if show {
+                    let slot = &s.slots[metric as usize];
                     if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
                         log::log("ERROR", &e.to_string());
                         // Stay hidden, so the remaining icons cannot be hidden into an empty tray.
-                        slot.visible = false;
+                        s.set_visible(metric, false);
                     }
+                } else {
+                    tray::delete(hwnd, s.slots[metric as usize].id);
                 }
-                Some(false) => tray::delete(hwnd, s.slots[metric as usize].id),
-                None => {}
+                s.save_config();
             });
             return LRESULT(0);
         }
@@ -276,8 +278,9 @@ fn run() -> Result<(), Error> {
     // SAFETY: static NUL-terminated name.
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     TASKBAR_CREATED.set(taskbar_created);
-    let config = match config::default_path() {
-        Some(p) => config::load(&p, log::log),
+    let path = config::default_path();
+    let config = match &path {
+        Some(p) => config::load(p, log::log),
         None => {
             log::log("INFO", "APPDATA is not set: default settings");
             config::Config::default()
@@ -285,6 +288,7 @@ fn run() -> Result<(), Error> {
     };
     let poll_ms = config.poll_interval_ms;
     let mut state = State::new(config)?;
+    state.config_path = path;
     // Once at start (FR-6 AC1): on failure the GPU icon stays hidden, no dialog, no retries
     // (only an adapter that worked before is re-initialised, inside `Gpu`).
     match gpu::D3dkmtTemp::open() {
