@@ -190,7 +190,7 @@ Security: no network, no secrets, no elevation (`asInvoker`). DPI awareness PerM
 - [ ] After `taskkill /f /im explorer.exe` and starting Explorer, icons return by themselves
 - [ ] Digits readable at 100%, 150%, 200%, light and dark theme
 - [ ] Mouse battery updates and matches "Settings – Bluetooth"; on disconnect the icon shows «–» and does not crash
-- [ ] On a PC without an NVIDIA GPU the GPU icon is simply hidden
+- [ ] If no adapter reports a temperature, the GPU icon is simply hidden
 - [ ] Works on clean Windows 10 and Windows 11 without admin rights
 - [ ] A week of use without crashes or memory growth
 
@@ -230,7 +230,7 @@ src/sources/       cpu.rs, mem.rs, gpu.rs, ble.rs, timer.rs
 Assumptions accepted by the user on 2026-11-24 (also in `docs/decisions.md`):
 
 - UI language is Russian only; texts live in a resource file.
-- The author's GPU is NVIDIA; AMD is after MVP.
+- Verified on an NVIDIA GPU; vendor-specific APIs (NVML/ADLX) are after MVP.
 - This SPEC is in English; stages are numbered 1–9 as in the original plan, stage 1 is manual.
 
 Default technical decisions (change only through `docs/questions.md`):
