@@ -1,0 +1,383 @@
+//! Settings file model: defaults, clamping, TOML text round trip.
+
+use crate::error::Error;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+pub const MIN_POLL_MS: u32 = 500;
+pub const MAX_POLL_MS: u32 = 10_000;
+pub const MIN_GPU_S: u32 = 1;
+pub const MAX_GPU_S: u32 = 60;
+pub const MIN_MOUSE_S: u32 = 10;
+pub const MAX_MOUSE_S: u32 = 600;
+pub const MAX_TIMER_MIN: u32 = 999;
+pub const MAX_TIMERS: usize = 10;
+
+const DEFAULT_TIMERS: [u32; 6] = [5, 10, 15, 25, 45, 60];
+
+/// Plain keys come before the `icons` table so the TOML output stays valid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub poll_interval_ms: u32,
+    pub gpu_interval_s: u32,
+    pub mouse_interval_s: u32,
+    pub timer_minutes: Vec<u32>,
+    pub icons: Icons,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Icons {
+    pub cpu: bool,
+    pub ram: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            poll_interval_ms: 1000,
+            gpu_interval_s: 2,
+            mouse_interval_s: 60,
+            timer_minutes: DEFAULT_TIMERS.to_vec(),
+            icons: Icons::default(),
+        }
+    }
+}
+
+impl Default for Icons {
+    fn default() -> Self {
+        Icons {
+            cpu: true,
+            ram: true,
+        }
+    }
+}
+
+impl Config {
+    /// Forces every value into its allowed range.
+    pub fn clamped(mut self) -> Config {
+        self.poll_interval_ms = self.poll_interval_ms.clamp(MIN_POLL_MS, MAX_POLL_MS);
+        self.gpu_interval_s = self.gpu_interval_s.clamp(MIN_GPU_S, MAX_GPU_S);
+        self.mouse_interval_s = self.mouse_interval_s.clamp(MIN_MOUSE_S, MAX_MOUSE_S);
+        self.timer_minutes.truncate(MAX_TIMERS);
+        for m in &mut self.timer_minutes {
+            *m = (*m).clamp(1, MAX_TIMER_MIN);
+        }
+        if self.timer_minutes.is_empty() {
+            self.timer_minutes = DEFAULT_TIMERS.to_vec();
+        }
+        self
+    }
+}
+
+/// Parses TOML text; missing keys take defaults, values are not clamped.
+fn parse_raw(s: &str) -> Result<Config, toml::de::Error> {
+    toml::from_str::<Config>(s)
+}
+
+/// `parse_raw` plus clamping.
+#[cfg(test)]
+fn parse(s: &str) -> Result<Config, toml::de::Error> {
+    parse_raw(s).map(Config::clamped)
+}
+
+pub fn to_toml(c: &Config) -> Result<String, Error> {
+    toml::to_string(c).map_err(|_| Error::Config("cannot serialize settings"))
+}
+
+/// `base\traypulse\config.toml`.
+pub fn path_in(base: &Path) -> PathBuf {
+    base.join("traypulse").join("config.toml")
+}
+
+/// `%APPDATA%\traypulse\config.toml`; `None` when the variable is unset.
+#[allow(dead_code)] // wired in S8-T3
+pub fn default_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|b| path_in(Path::new(&b)))
+}
+
+/// Reads the settings; never fails. `log` gets (level, message) with level
+/// "WARN" or "ERROR".
+pub fn load(path: &Path, mut log: impl FnMut(&str, &str)) -> Config {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Config::default(),
+        Err(e) => {
+            // May be locked rather than corrupt: leave the file alone.
+            log("ERROR", &format!("cannot read settings: {e}"));
+            return Config::default();
+        }
+    };
+    let raw = std::str::from_utf8(&bytes)
+        .map_err(|e| e.to_string())
+        .and_then(|s| parse_raw(s).map_err(|e| e.to_string()));
+    match raw {
+        Ok(raw) => {
+            let c = raw.clone().clamped();
+            if c != raw {
+                log("WARN", "settings out of range, values clamped");
+            }
+            c
+        }
+        Err(e) => {
+            let bad = path.with_extension("toml.bad");
+            match fs::rename(path, &bad) {
+                Ok(()) => log("ERROR", &format!("corrupt settings moved to .bad: {e}")),
+                Err(r) => log(
+                    "ERROR",
+                    &format!("corrupt settings ({e}); rename failed: {r}"),
+                ),
+            }
+            Config::default()
+        }
+    }
+}
+
+/// Writes via a temp file in the same folder, then renames over the target.
+pub fn save(path: &Path, c: &Config) -> Result<(), Error> {
+    let text = to_toml(c)?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    let res = (|| {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(res?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(test: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("traypulse-test-{}-cfg-{test}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn fr_8_ac1_path_in_base() {
+        let p = path_in(Path::new("C:\\x"));
+        assert!(p.ends_with(Path::new("traypulse").join("config.toml")));
+        assert!(p.starts_with("C:\\x"));
+    }
+
+    #[test]
+    fn fr_8_ac2_missing_file_gives_defaults() {
+        let dir = temp_dir("missing");
+        let mut calls = 0;
+        let c = load(&dir.join("config.toml"), |_, _| calls += 1);
+        assert_eq!((c, calls), (Config::default(), 0));
+        assert!(!dir.exists());
+    }
+
+    fn sample() -> Config {
+        Config {
+            poll_interval_ms: 750,
+            timer_minutes: vec![3, 90],
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn fr_8_ac3_save_load_round_trip() {
+        let dir = temp_dir("roundtrip");
+        let p = dir.join("sub").join("config.toml");
+        save(&p, &sample()).expect("save");
+        assert_eq!(load(&p, |_, _| panic!("no log")), sample());
+        assert!(!p.with_extension("toml.tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_8_ac3_save_replaces_existing() {
+        let dir = temp_dir("replace");
+        let p = dir.join("config.toml");
+        save(&p, &Config::default()).expect("first");
+        save(&p, &sample()).expect("second");
+        assert_eq!(load(&p, |_, _| panic!("no log")), sample());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_8_ac3_partial_file_on_disk_gets_defaults() {
+        let dir = temp_dir("partial");
+        fs::create_dir_all(&dir).expect("dir");
+        let p = dir.join("config.toml");
+        fs::write(&p, "poll_interval_ms = 2000").expect("write");
+        let c = load(&p, |_, _| panic!("no log"));
+        assert_eq!(c.poll_interval_ms, 2000);
+        assert_eq!(c.timer_minutes, Config::default().timer_minutes);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_8_ac2_corrupt_file_renamed_to_bad() {
+        let dir = temp_dir("corrupt");
+        fs::create_dir_all(&dir).expect("dir");
+        let p = dir.join("config.toml");
+        let bad = dir.join("config.toml.bad");
+        let first: &[u8] = &[0xff, 0xfe, 0x00, b'[', b'[', b'['];
+        fs::write(&p, first).expect("write");
+        let mut lines = Vec::new();
+        assert_eq!(
+            load(&p, |l, _| lines.push(l.to_string())),
+            Config::default()
+        );
+        assert!(!p.exists());
+        assert_eq!(fs::read(&bad).expect("bad"), first);
+        assert_eq!(lines, ["ERROR"]);
+        fs::write(&p, "[[[").expect("write");
+        load(&p, |_, _| {});
+        assert_eq!(fs::read(&bad).expect("bad"), b"[[[");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_8_ac2_bad_values_clamped_from_file() {
+        let dir = temp_dir("clamp");
+        fs::create_dir_all(&dir).expect("dir");
+        let p = dir.join("config.toml");
+        fs::write(&p, "poll_interval_ms = 1").expect("write");
+        let mut lines = Vec::new();
+        let c = load(&p, |l, _| lines.push(l.to_string()));
+        assert_eq!(c.poll_interval_ms, 500);
+        assert!(p.exists() && !dir.join("config.toml.bad").exists());
+        assert_eq!(lines, ["WARN"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_8_ac2_locked_file_gives_defaults_and_stays() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp_dir("locked");
+        fs::create_dir_all(&dir).expect("dir");
+        let p = dir.join("config.toml");
+        fs::write(&p, "poll_interval_ms = 2000").expect("write");
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&p)
+            .expect("lock");
+        let mut lines = Vec::new();
+        let c = load(&p, |l, _| lines.push(l.to_string()));
+        drop(held);
+        assert_eq!(c, Config::default());
+        assert_eq!(lines, ["ERROR"]);
+        assert!(p.exists() && !dir.join("config.toml.bad").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_8_ac3_save_to_unwritable_path_is_error() {
+        let dir = temp_dir("unwritable");
+        fs::create_dir_all(&dir).expect("dir");
+        let blocker = dir.join("file");
+        fs::write(&blocker, "x").expect("blocker");
+        assert!(save(&blocker.join("config.toml"), &Config::default()).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_8_ac1_defaults_match_previous_constants() {
+        let c = Config::default();
+        assert_eq!(c.poll_interval_ms, 1000);
+        assert_eq!(c.gpu_interval_s, 2);
+        assert_eq!(c.mouse_interval_s, 60);
+        assert_eq!(c.timer_minutes, [5, 10, 15, 25, 45, 60]);
+        assert!(c.icons.cpu && c.icons.ram);
+    }
+
+    #[test]
+    fn fr_8_ac3_text_round_trip() {
+        let c = Config {
+            poll_interval_ms: 750,
+            gpu_interval_s: 5,
+            mouse_interval_s: 120,
+            timer_minutes: vec![3, 90],
+            icons: Icons {
+                cpu: false,
+                ram: true,
+            },
+        };
+        assert_eq!(parse(&to_toml(&c).expect("ok")).expect("ok"), c);
+        let d = Config::default();
+        assert_eq!(parse(&to_toml(&d).expect("ok")).expect("ok"), d);
+    }
+
+    #[test]
+    fn fr_8_ac3_partial_file_gets_defaults() {
+        assert_eq!(parse("").expect("ok"), Config::default());
+        let c = parse("poll_interval_ms = 2000").expect("ok");
+        assert_eq!(c.poll_interval_ms, 2000);
+        assert_eq!(c.timer_minutes, Config::default().timer_minutes);
+        let c = parse("[icons]\nram = false").expect("ok");
+        assert!(c.icons.cpu && !c.icons.ram);
+        assert_eq!(c.poll_interval_ms, 1000);
+    }
+
+    #[test]
+    fn fr_8_ac2_out_of_range_clamped() {
+        assert_eq!(
+            parse("poll_interval_ms = 10").expect("ok").poll_interval_ms,
+            500
+        );
+        assert_eq!(
+            parse("poll_interval_ms = 999999")
+                .expect("ok")
+                .poll_interval_ms,
+            10_000
+        );
+        let c = parse("gpu_interval_s = 0\nmouse_interval_s = 1").expect("ok");
+        assert_eq!((c.gpu_interval_s, c.mouse_interval_s), (1, 10));
+        let c = parse("gpu_interval_s = 500\nmouse_interval_s = 9999").expect("ok");
+        assert_eq!((c.gpu_interval_s, c.mouse_interval_s), (60, 600));
+        assert_eq!(
+            parse("timer_minutes = [0, 5, 5000]")
+                .expect("ok")
+                .timer_minutes,
+            [1, 5, 999]
+        );
+        let many = "timer_minutes = [1,2,3,4,5,6,7,8,9,10,11,12]";
+        assert_eq!(
+            parse(many).expect("ok").timer_minutes,
+            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        );
+        assert_eq!(
+            parse("timer_minutes = []").expect("ok").timer_minutes,
+            DEFAULT_TIMERS
+        );
+    }
+
+    #[test]
+    fn fr_8_ac2_wrong_type_is_error() {
+        for s in [
+            "poll_interval_ms = \"fast\"",
+            "poll_interval_ms = -1",
+            "timer_minutes = \"5\"",
+            "[[[",
+        ] {
+            assert!(parse(s).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn fr_8_unknown_keys_ignored() {
+        assert_eq!(
+            parse("foo = 1\n[bar]\nx = 2").expect("ok"),
+            Config::default()
+        );
+    }
+}

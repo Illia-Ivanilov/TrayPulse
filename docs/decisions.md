@@ -45,3 +45,9 @@ One line each: date – decision – reason.
 2026-11-26 – Mouse (stage 7, Q5): pacing by the `WaitForMultipleObjects` timeout; GET 0x05 goes out on wait timeout, 60 s after the last report 4, not on a wall-clock grid.
 2026-11-26 – Icon colours (Q1, S7-T5) are 0xRRGGBB for the ARGB DIB, not `COLORREF`; the earlier `COLORREF` wording is superseded (a `COLORREF` would swap R and B).
 2026-11-26 – Mouse (stage 7): `Lost` while the icon is still hidden shows it as «–» (tooltip «Мышь: –»), because the dongle was opened, so it exists; only `Absent` keeps the icon hidden. After `Absent` a failure right after a successful reopen stays quiet (no `Lost`, no log) by design.
+2026-11-26 – Config (stage 8, Q0): `serde`, `toml`, `windows-registry` approved; stop and ask if Private Bytes rise by 0.5 MB or more.
+2026-11-26 – Config (stage 8, Q1): menu checkboxes only for CPU and RAM; GPU, mouse, timer have none (SPEC §3 updated); S8-T6 dropped.
+2026-11-26 – Config (stage 8, Q2): `gpu_interval_s` (2, 1-60) and `mouse_interval_s` (60, 10-600) live in config.toml; out of range is clamped with one WARN line; colours and `GPU_RETRY` stay in code.
+2026-11-26 – Autostart (stage 8, Q4/Q5): enabled = HKCU Run value, unquoted, equals the current exe path case-insensitively; menu text «Автозапуск».
+2026-11-26 – Config (stage 8): clamp bounds are consts in `config.rs`: poll 500-10000 ms, gpu 1-60 s, mouse 10-600 s, timers 1-999 min, at most 10, empty list -> defaults; wrong-typed value = corrupt file; unknown keys ignored.
+2026-11-26 – Config (stage 8): clamping logs one generic WARN line (not per key); if the corrupt file cannot be renamed to `.bad` it stays in place and the next save overwrites it.
