@@ -24,7 +24,7 @@ One branch `feat/fr-9-release`, one MR, estimated ~250–350 changed lines (most
 ## Tasks
 
 ### S9-T1 – Exe icon asset (depends on Q2)
-- **Files**: `assets/traypulse.ico` (new, binary). If Q2 = (a): also `examples/dump_icons.rs` (writes the `.ico`), `docs/decisions.md`.
+- **Files**: `assets/app.ico` (new, binary). If Q2 = (a): also `examples/dump_icons.rs` (writes the `.ico`), `docs/decisions.md`.
 - **What**: one multi-size `.ico` (16, 24, 32, 48, 256 px) committed under `assets/`. With Q2 (a) the existing renderer draws a fixed glyph and `dump_icons` writes the ICO file once; the generated file is committed, the build never regenerates it.
 - **Tests**: Q2 (a): unit test in the example (or `render.rs` helper test) that the ICO header lists the five sizes and each entry offset/size lies inside the file. Q2 (b)/(c): none; the file is checked by S9-T2's test and by hand.
 - **Done**: file committed; check command green; user looked at the icon in Explorer (check by hand).
@@ -34,7 +34,7 @@ One branch `feat/fr-9-release`, one MR, estimated ~250–350 changed lines (most
 ### S9-T2 – `winresource` in `build.rs`: icon + version resource; automated resource check
 - **Files**: `Cargo.toml` (`[build-dependencies] winresource`, see Q1), `Cargo.lock`, `build.rs`, `tests/fr_9_resources.rs` (new), `docs/decisions.md`.
 - **What**:
-  - `build.rs`: inside the existing Windows branch, after `embed_manifest`, `winresource::WindowsResource::new()` + `set_icon("assets/traypulse.ico")` + `compile()`; error -> `panic!` with the message, same style as today. Version strings and `FILEVERSION`/`PRODUCTVERSION` come from `CARGO_PKG_VERSION` by default (verified in winresource docs via Context7: `new()` seeds them from Cargo env). `FileDescription` defaults to `CARGO_PKG_NAME` (`traypulse`); Windows shows it in Task Manager and in Settings › taskbar › other tray icons, so set it to `TrayPulse` (small decision, one line in decisions.md). No manifest through winresource (embed-manifest keeps doing it, see Q1). `cargo:rerun-if-changed=assets/traypulse.ico`.
+  - `build.rs`: inside the existing Windows branch, `winresource::WindowsResource::new()` + `set_icon("assets/app.ico")` + `compile()`; error -> `panic!` with the message, same style as today. Version strings and `FILEVERSION`/`PRODUCTVERSION` come from `CARGO_PKG_VERSION` by default (verified in winresource docs via Context7: `new()` seeds them from Cargo env). `FileDescription` defaults to `CARGO_PKG_NAME` (`traypulse`); Windows shows it in Task Manager and in Settings › taskbar › other tray icons, so set it to `TrayPulse` (small decision, one line in decisions.md). The manifest goes through `set_manifest` (same content as embed-manifest produced, asInvoker + PerMonitorV2); `embed-manifest` is removed (Q1 decision). `cargo:rerun-if-changed=assets/app.ico`.
   - `tests/fr_9_resources.rs` (integration test, runs in CI on Windows): opens `env!("CARGO_BIN_EXE_traypulse")` as a data file (`LoadLibraryExW` with `LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE`, freed on drop) and checks:
     - `fr_9_ac1_exe_has_icon` – an `RT_GROUP_ICON` resource exists.
     - `fr_9_ac1_version_matches_cargo` – `VS_FIXEDFILEINFO` from `GetFileVersionInfoW` + `VerQueryValueW("\\")` has major/minor/patch = `CARGO_PKG_VERSION_MAJOR/MINOR/PATCH`; `FileDescription` string = `TrayPulse`.

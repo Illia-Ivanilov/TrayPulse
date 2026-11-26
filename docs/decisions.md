@@ -57,3 +57,4 @@ One line each: date – decision – reason.
 2026-11-26 – Autostart (stage 8): lives in its own module `src/autostart.rs` because `config.rs` passed ~400 lines.
 2026-11-26 – Autostart (stage 8, Q4): the exe path comparison uses `to_lowercase()` on both sides (Unicode, so a Cyrillic path matches), not `eq_ignore_ascii_case`; a non-UTF-8 exe path is an error, not a lossy value.
 2026-11-26 – S9-T1: placeholder `assets/app.ico` (white "TP" on blue, PNG entries 16/20/24/32/48/256) is generated once by `examples/make_ico.rs` and committed; the build never regenerates it, the user replaces it with a logo.
+2026-11-26 – S9-T2: exe icon, version resource (`FileDescription` = `TrayPulse`) and manifest go through the single build-dependency `winresource` (`default-features = false`); `embed-manifest` removed. The manifest is inline in `build.rs` with the same content embed-manifest generated (checked with `mt.exe -validate_manifest` on the release exe).
