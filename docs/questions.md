@@ -45,3 +45,20 @@ Recommendation: `debug_assert!` in debug; in release draw it anyway and clip at 
 What is blocked: nothing; a default is fine.
 
 Resolved for the pixel font (2026-12-03, by the user): Q-PF1 `make_ico.rs` is deleted, `assets/app.ico` stays until a logo exists. Q-PF2 FR-2 AC2/AC4/AC6 are rewritten (pixel font, no anti-aliasing, sets 16/20/24/28/32, «100» and «199» fit). Q-PF3 size choice: among all `set × k` (k ≥ 1, ≤ icon size) the largest, on a tie k = 1, centred; 36 → 32, 40 → 20×2, 48 → 24×2, 64 → 32×2; < 16 is an error. Q-PF4 a value that does not fit shows «–» on the icon, the real value stays in the tooltip; `debug_assert!` in debug, no panic in release. The code and SPEC edits for Q-PF1/2 land in S3B-T3.
+
+---
+
+Q-SC – Status colours on the icons (new requirement, not in SPEC)
+Problem: the request: digits keep the theme colour while all is fine and turn orange/red when attention is needed (CPU above 90 %, GPU above 80 °C, mouse below 20 %; charging stays green; optionally the Windows accent colour for the timer). SPEC has no such requirement, so scope and numbers must be decided before any code. Open points:
+1. Red thresholds: the request gives only the orange ones for CPU and GPU. RAM is not mentioned. Mouse has red only.
+2. Where the numbers live: SPEC says tunables are configuration, so thresholds go to `config.toml` (new keys). Colours themselves stay constants in `theme.rs` next to `CHARGE_*`, in light/dark pairs so they stay readable on both panels.
+3. Mouse charging and below 20 % at once.
+4. Timer accent colour: `AccentColor` in the registry is undocumented like `SystemUsesLightTheme`; the accent can be too dark on a dark panel, and a constant accent carries no "attention" meaning.
+5. Flicker at a threshold (CPU jumps 89 ↔ 91 every second).
+Options (pros/cons):
+- 1: (a) CPU orange > 90, red > 95; GPU orange > 80, red > 90; mouse red < 20; RAM untouched. Pro: exactly the request plus one sensible red step, no invention for RAM. (b) also RAM like CPU. Con: not asked.
+- 3: charging wins (green). Pro: a docked mouse is not an alarm. Con: none visible.
+- 4: (a) skip the timer accent. Pro: no undocumented read, no contrast risk. (b) accent only while the timer runs, with a luminance check against the panel. Con: extra code and a heuristic.
+- 5: (a) no hysteresis, colour follows each sample; an icon is redrawn only when text or colour changes. Pro: simple, nothing to tune. (b) 2-point hysteresis. Con: one more tunable.
+Recommendation: 1a, config keys `cpu_warn`/`cpu_crit`, `gpu_warn`/`gpu_crit`, `mouse_low` with those defaults and clamping; colours as constants; 3 charging wins; 4a; 5a. Add SPEC FR-11 "Status colours" (threshold function pure and tested, colour pairs, config keys in §5, manual check on both themes) as a separate branch `feat/fr-11-status-colors`, plan in `docs/tasks/s11-fr-11.md`, after you approve.
+What is blocked: SPEC edit, the plan and all code.
