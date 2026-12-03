@@ -68,11 +68,11 @@ Also at this stage: RAII wrappers with `Drop` for `HICON`, `HMENU` and the mutex
 
 Acceptance criteria:
 - AC1: `format_value(None)` returns «–»; numbers are formatted without units (units live in the tooltip). Tested for 0, 7, 42, 99, 100, `None`.
-- AC2: `font_height(chars, size)` is a pure function, tested for 1, 2, 3 characters at 16 and 32 px.
+- AC2: `font::layout(text, size)` is a pure function over the pixel font (`src/font.rs`): digits `0`–`9`, «–», a narrow «1» for the first character of a three-character string; sets for 16, 20, 24, 28, 32 px, other sizes use the largest `set × k` that fits (k a whole number, ties k = 1), centred. Tested: every value «0»…«199» and «–» fits every size (so «100» and «199» are not clipped), centring is deterministic, sizes below 16 are an error.
 - AC3: given an icon is created and destroyed 10 000 times, then `GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS)` is the same before and after (test, also in CI on Windows).
-- AC4: given `cargo run --example dump_icons`, then PNG files for «7», «42», «100», «–» at 16, 24, 32 px, on a dark and a light background, each with a x8 nearest-neighbour copy, are written to `target/icons/`.
+- AC4: given `cargo run --example dump_icons`, then PNG files for «7», «42», «100», «–» at 16, 24, 32 px, on a dark and a light background, each with a x8 nearest-neighbour copy, plus a font sheet per set (16, 20, 24, 28, 32 px) and a layout table («199» width and margins), are written to `target/icons/`.
 - AC5: icon size comes from `GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem())` and is redrawn on `TaskbarCreated`, `WM_DISPLAYCHANGE`, `WM_SETTINGCHANGE`.
-- AC6: text is drawn with GDI, `ANTIALIASED_QUALITY` (not ClearType), alpha per pixel = brightness, then `CreateIconIndirect`; DC, bitmaps and font are released; the old `HICON` is destroyed only after `NIM_MODIFY` with the new one.
+- AC6: text is drawn with the pixel font, no anti-aliasing: a lit pixel is the text colour with alpha 255, every other pixel alpha 0 (tested); the 32-bit DIB goes through `CreateIconIndirect`; bitmaps are released; the old `HICON` is destroyed only after `NIM_MODIFY` with the new one. A value that does not fit shows «–» on the icon (the real value stays in the tooltip); debug builds assert, release builds do not panic.
 - AC7: text colour follows `SystemUsesLightTheme` (0 = dark panel, white text; missing value = white), re-read on `WM_SETTINGCHANGE` with `ImmersiveColorSet`. This value is widely used but undocumented.
 - AC8 (manual): «7», «42», «100», «–» are readable at 100%, 150%, 200% in light and dark themes; a theme switch recolours icons without restart; the «100» question is resolved and written to `docs/decisions.md`.
 
@@ -201,7 +201,7 @@ Security: no network, no secrets, no elevation (`asInvoker`). DPI awareness PerM
 
 ## 8. Testing levels
 
-- **Unit (`cargo test`)**: pure functions (`format_value`, `font_height`, `usage`, timer state machine, `parse_report4`, config round trip and clamping) and logic with fakes (`GpuTemp`, `MouseSource`, redraw counting in `app.rs`).
+- **Unit (`cargo test`)**: pure functions (`format_value`, `font::layout`, `usage`, timer state machine, `parse_report4`, config round trip and clamping) and logic with fakes (`GpuTemp`, `MouseSource`, redraw counting in `app.rs`).
 - **Integration (`cargo test`, Windows CI)**: GDI leak test (10 000 icons).
 - **Manual**: everything that needs a real taskbar, mouse, GPU or time (icon look, Explorer restart, DPI/theme, real device, notifications, memory over an hour, GDI objects overnight). Collected as "check by hand" lists per stage; agents cannot see the taskbar or a real mouse.
 - **No E2E framework.** Rule for sources: OS calls in a thin wrapper, computation in pure functions that need no hardware.

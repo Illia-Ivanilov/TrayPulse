@@ -4,6 +4,7 @@ mod app;
 mod autostart;
 mod config;
 mod error;
+mod font;
 mod log;
 mod render;
 mod sources;
