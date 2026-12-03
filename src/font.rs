@@ -83,6 +83,11 @@ fn glyph_id(c: char) -> Option<usize> {
     }
 }
 
+/// Stroke thickness of set `SETS[si]` (the dash is one stroke tall).
+pub fn stroke(si: usize) -> u32 {
+    SETS.get(si).map_or(0, |s| s.dash.len() as u32)
+}
+
 /// Picks the set for an icon size: among all `set.size * k` (k ≥ 1, ≤ icon size) the largest;
 /// on a tie the smaller k. `None` below `MIN_SIZE`. Returns (index into `SETS`, k).
 pub fn pick(size: u32) -> Option<(usize, u32)> {

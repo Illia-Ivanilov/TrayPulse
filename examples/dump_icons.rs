@@ -78,9 +78,77 @@ fn font_sheets(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Prints the «199» layout table and writes `font-compare-dark.png`: 16 px 1 px stroke, 16 px
+/// 2 px stroke and 32 px stacked on black, x8.
+fn font_compare(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    const TILES: [&str; 14] = [
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "–", "42", "100", "199",
+    ];
+    println!("size  stroke  digit h  stroke/h  \"199\" width  left  right");
+    let rows: Vec<usize> = (0..font::SETS.len()).collect();
+    for &si in &rows {
+        let set = font::SETS[si];
+        let g = font::layout_in(si, 1, "199", set.size).ok_or("199 does not fit")?;
+        let (x0, x1) = g
+            .pixels
+            .iter()
+            .fold((u32::MAX, 0), |(a, b), p| (a.min(p.0), b.max(p.0)));
+        let h = g.pixels.iter().map(|p| p.1).max().unwrap_or(0)
+            - g.pixels.iter().map(|p| p.1).min().unwrap_or(0)
+            + 1;
+        let stroke = font::stroke(si);
+        println!(
+            "{:>4}{:>8}{:>9}{:>9.0}%{:>12}{:>6}{:>7}   {}",
+            set.size,
+            stroke,
+            h,
+            100.0 * stroke as f64 / h as f64,
+            x1 - x0 + 1,
+            x0,
+            set.size - 1 - x1,
+            if set.alt { "(16 px, 2 px stroke)" } else { "" }
+        );
+    }
+    let pick = [0usize, 1, 5];
+    let size_max = 32usize;
+    let w = (size_max + 1) * TILES.len() + 1;
+    let rows_h: Vec<usize> = pick
+        .iter()
+        .map(|&si| font::SETS[si].size as usize + 1)
+        .collect();
+    let h = rows_h.iter().sum::<usize>() + 1;
+    let mut img = vec![0x808080; w * h];
+    let mut top = 1;
+    for (&si, rh) in pick.iter().zip(&rows_h) {
+        let size = font::SETS[si].size as usize;
+        for (t, text) in TILES.iter().enumerate() {
+            let g = font::layout_in(si, 1, text, size as u32).ok_or("does not fit")?;
+            for y in 0..size {
+                for x in 0..size {
+                    img[(top + y) * w + 1 + t * (size_max + 1) + x] = BLACK;
+                }
+            }
+            for (x, y) in g.pixels {
+                img[(top + y as usize) * w + 1 + t * (size_max + 1) + x as usize] = WHITE;
+            }
+        }
+        top += rh;
+    }
+    let big: Vec<u32> = (0..w * SCALE * h * SCALE)
+        .map(|i| img[(i / (w * SCALE) / SCALE) * w + (i % (w * SCALE)) / SCALE])
+        .collect();
+    write_png_wh(
+        &dir.join("font-compare-dark.png"),
+        &big,
+        w * SCALE,
+        h * SCALE,
+    )
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/target/icons"));
     fs::create_dir_all(dir)?;
+    font_compare(dir)?;
     font_sheets(dir)?;
     for (text, name) in [
         ("7", "7"),
