@@ -6,6 +6,8 @@ mod config;
 mod error;
 #[allow(dead_code)] // wired into render.rs after the user approves the glyphs
 mod font;
+#[cfg(debug_assertions)]
+mod font_compare; // temporary, see the module doc
 mod log;
 mod render;
 mod sources;
@@ -105,6 +107,10 @@ unsafe extern "system" fn wnd_proc(
     let event = app::classify(msg, wparam, lparam, TASKBAR_CREATED.get());
     match event {
         Some(Event::TaskbarCreated) => {
+            #[cfg(debug_assertions)]
+            if font_compare::active() {
+                return LRESULT(0);
+            }
             // Re-entered during a Shell call: repost, or the icons would stay lost after the
             // Explorer restart. Delivery (send or post) is not documented; reposting is safe for both.
             if !with_state(|s| s.readd(hwnd)) {
@@ -140,6 +146,14 @@ unsafe extern "system" fn wnd_proc(
                 s.refresh_timer(hwnd);
                 arm_end_timer(s, hwnd);
             });
+            return LRESULT(0);
+        }
+        Some(Event::ShowMenu { .. }) if cfg!(debug_assertions) && font_compare_active() => {
+            // Compare mode: any right-click closes it.
+            // SAFETY: destroys our own window from its own thread.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
             return LRESULT(0);
         }
         Some(Event::ShowMenu { x, y }) => {
@@ -241,6 +255,8 @@ unsafe extern "system" fn wnd_proc(
         for m in Metric::ALL {
             tray::delete(hwnd, m.id());
         }
+        #[cfg(debug_assertions)]
+        font_compare::ids().for_each(|id| tray::delete(hwnd, id));
         // SAFETY: plain Win32 call on the UI thread.
         unsafe { PostQuitMessage(0) };
         return LRESULT(0);
@@ -280,7 +296,33 @@ fn create_window() -> Result<HWND, Error> {
     }
 }
 
+fn font_compare_active() -> bool {
+    #[cfg(debug_assertions)]
+    return font_compare::active();
+    #[cfg(not(debug_assertions))]
+    false
+}
+
+/// `--font-compare` (debug builds): only the comparison icons, right-click any to exit.
+#[cfg(debug_assertions)]
+fn run_font_compare() -> Result<(), Error> {
+    let hwnd = create_window()?;
+    let icons = font_compare::icons()?;
+    font_compare::add_all(hwnd, &icons);
+    let mut msg = MSG::default();
+    // SAFETY: standard message loop; `msg` is a valid out pointer.
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
+        // SAFETY: `msg` was filled by GetMessageW.
+        unsafe { DispatchMessageW(&msg) };
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), Error> {
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|a| a == "--font-compare") {
+        return run_font_compare();
+    }
     let Some(_guard) = SingleInstance::acquire(SINGLE_INSTANCE_NAME)? else {
         return Ok(());
     };

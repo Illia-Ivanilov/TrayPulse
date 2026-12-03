@@ -1,12 +1,12 @@
 //! Text to icon: pure formatting and sizing plus GDI drawing. Self-contained (only `std` and
 //! `windows`) because it is also compiled into `examples/dump_icons.rs`; no `crate::` imports here.
 
-use windows::Win32::Foundation::{COLORREF, E_INVALIDARG, RECT};
+use windows::Win32::Foundation::{COLORREF, E_FAIL, E_INVALIDARG, RECT};
 use windows::Win32::Graphics::Gdi::{
     ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateCompatibleDC,
     CreateDIBSection, CreateFontIndirectW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX,
-    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FW_BOLD, GdiFlush, HBITMAP, HDC,
-    HGDIOBJ, LOGFONTW, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FW_BOLD, GdiFlush, GetTextFaceW,
+    HBITMAP, HDC, HGDIOBJ, LOGFONTW, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO};
 use windows::core::Result;
@@ -123,18 +123,47 @@ fn dib(size: i32) -> Result<(Gdi, *mut u32)> {
 /// ARGB pixels (row-major, `size`x`size`) of `text` in `color` (0xRRGGBB), alpha = brightness.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn pixels(text: &str, size: i32, color: u32) -> Result<Vec<u32>> {
+    let chars = text.chars().count();
+    let (height, width) = (font_height(chars, size), font_width(chars, size));
+    gdi_pixels(
+        text,
+        size,
+        color,
+        (FONT_FACE, FONT_WEIGHT, height, width),
+        false,
+    )
+}
+
+/// As `pixels` with an explicit font `(face, weight, em height, width)`. With `strict`, fails when
+/// GDI would substitute another face. Temporary: only the `--font-compare` debug flag uses it.
+#[allow(dead_code)]
+pub fn pixels_font(
+    text: &str,
+    size: i32,
+    color: u32,
+    font: (&str, i32, i32, i32),
+) -> Result<Vec<u32>> {
+    gdi_pixels(text, size, color, font, true)
+}
+
+fn gdi_pixels(
+    text: &str,
+    size: i32,
+    color: u32,
+    (face_name, weight, height, width): (&str, i32, i32, i32),
+    strict: bool,
+) -> Result<Vec<u32>> {
     if size <= 0 {
         return Err(E_INVALIDARG.into());
     }
-    let chars = text.chars().count();
     let mut face = [0u16; 32];
-    for (d, s) in face.iter_mut().zip(FONT_FACE.encode_utf16()) {
+    for (d, s) in face.iter_mut().zip(face_name.encode_utf16()) {
         *d = s;
     }
     let logfont = LOGFONTW {
-        lfHeight: -font_height(chars, size),
-        lfWidth: font_width(chars, size),
-        lfWeight: FONT_WEIGHT,
+        lfHeight: -height,
+        lfWidth: width,
+        lfWeight: weight,
         lfCharSet: DEFAULT_CHARSET,
         lfQuality: ANTIALIASED_QUALITY,
         lfFaceName: face,
@@ -155,6 +184,15 @@ pub fn pixels(text: &str, size: i32, color: u32) -> Result<Vec<u32>> {
     let font = Gdi(font.into());
     let _bmp_sel = Selected::new(&dc, &bmp);
     let _font_sel = Selected::new(&dc, &font);
+    if strict {
+        let mut got = [0u16; 64];
+        // SAFETY: valid DC with the font selected; `got` is a writable buffer.
+        let n = unsafe { GetTextFaceW(dc.0, Some(&mut got)) };
+        let got = String::from_utf16_lossy(&got[..(n.max(1) - 1) as usize]);
+        if !got.eq_ignore_ascii_case(face_name) {
+            return Err(E_FAIL.into());
+        }
+    }
     let n = (size * size) as usize;
     // SAFETY: the DIB holds `n` u32 pixels and lives until the end of this function.
     unsafe { std::ptr::write_bytes(bits, 0, n) };
@@ -250,13 +288,17 @@ pub fn scale_nearest(pixels: &[u32], size: usize, factor: usize) -> Vec<u32> {
 /// Draws `text` into a `size` px icon in `color` (0xRRGGBB).
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn icon(text: &str, size: i32, color: u32) -> Result<OwnedIcon> {
-    let argb = pixels(text, size, color)?;
+    icon_from_pixels(&pixels(text, size, color)?, size)
+}
+
+/// Icon from ready ARGB pixels (`size`x`size`, straight alpha).
+pub fn icon_from_pixels(argb: &[u32], size: i32) -> Result<OwnedIcon> {
     let (color_bmp, bits) = dib(size)?;
     // SAFETY: the DIB holds `argb.len()` u32 pixels.
     unsafe { std::ptr::copy_nonoverlapping(argb.as_ptr(), bits, argb.len()) };
     // Straight alpha, top-down 32 bpp colour DIB plus an initialised AND mask, as in the
     // "Creating an Alpha Blended Cursor" sample (learn.microsoft.com, menurc/using-cursors).
-    let and = and_mask(&argb, size as usize);
+    let and = and_mask(argb, size as usize);
     // SAFETY: `and` holds `size` rows of WORD-aligned 1 bpp data; CreateBitmap copies it.
     let mask = unsafe { CreateBitmap(size, size, 1, 1, Some(and.as_ptr().cast())) };
     if mask.is_invalid() {

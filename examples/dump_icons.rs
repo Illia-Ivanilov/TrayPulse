@@ -78,7 +78,7 @@ fn font_sheets(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Prints the «199» layout table and writes `font-compare-dark.png`: 16 px 1 px stroke, 16 px
+/// Prints the «199» layout table and writes `font-compare-{dark,light}.png`: 16 px 1 px stroke, 16 px
 /// 2 px stroke and 32 px stacked on black, x8.
 fn font_compare(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     const TILES: [&str; 14] = [
@@ -117,32 +117,31 @@ fn font_compare(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         .map(|&si| font::SETS[si].size as usize + 1)
         .collect();
     let h = rows_h.iter().sum::<usize>() + 1;
-    let mut img = vec![0x808080; w * h];
-    let mut top = 1;
-    for (&si, rh) in pick.iter().zip(&rows_h) {
-        let size = font::SETS[si].size as usize;
-        for (t, text) in TILES.iter().enumerate() {
-            let g = font::layout_in(si, 1, text, size as u32).ok_or("does not fit")?;
-            for y in 0..size {
-                for x in 0..size {
-                    img[(top + y) * w + 1 + t * (size_max + 1) + x] = BLACK;
+    for (theme, fg, bg) in [("dark", WHITE, BLACK), ("light", BLACK, WHITE)] {
+        let mut img = vec![0x808080; w * h];
+        let mut top = 1;
+        for (&si, rh) in pick.iter().zip(&rows_h) {
+            let size = font::SETS[si].size as usize;
+            for (t, text) in TILES.iter().enumerate() {
+                let g = font::layout_in(si, 1, text, size as u32).ok_or("does not fit")?;
+                for y in 0..size {
+                    for x in 0..size {
+                        img[(top + y) * w + 1 + t * (size_max + 1) + x] = bg;
+                    }
+                }
+                for (x, y) in g.pixels {
+                    img[(top + y as usize) * w + 1 + t * (size_max + 1) + x as usize] = fg;
                 }
             }
-            for (x, y) in g.pixels {
-                img[(top + y as usize) * w + 1 + t * (size_max + 1) + x as usize] = WHITE;
-            }
+            top += rh;
         }
-        top += rh;
+        let big: Vec<u32> = (0..w * SCALE * h * SCALE)
+            .map(|i| img[(i / (w * SCALE) / SCALE) * w + (i % (w * SCALE)) / SCALE])
+            .collect();
+        let path = dir.join(format!("font-compare-{theme}.png"));
+        write_png_wh(&path, &big, w * SCALE, h * SCALE)?;
     }
-    let big: Vec<u32> = (0..w * SCALE * h * SCALE)
-        .map(|i| img[(i / (w * SCALE) / SCALE) * w + (i % (w * SCALE)) / SCALE])
-        .collect();
-    write_png_wh(
-        &dir.join("font-compare-dark.png"),
-        &big,
-        w * SCALE,
-        h * SCALE,
-    )
+    Ok(())
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
