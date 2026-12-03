@@ -1,6 +1,6 @@
 # TrayPulse
 
-A lightweight Windows 10/11 tray monitor written in Rust. It shows CPU load, RAM usage, GPU temperature, mouse battery and a timer as separate tray icons with drawn digits. No administrator rights, no drivers, no network access.
+A lightweight Windows tray monitor written in Rust. It shows CPU load, RAM usage, GPU temperature, mouse battery and a timer as separate tray icons with drawn digits. No administrator rights, no drivers, no network access.
 
 ![TrayPulse in the tray](docs/screenshot.png)
 <!-- TODO: the user commits docs/screenshot.png -->
@@ -19,7 +19,7 @@ Uninstall: untick «Автозапуск», choose «Выход», then delete t
 - GPU temperature comes from D3DKMT and is verified on NVIDIA only. The icon is hidden if no adapter reports a temperature.
 - No CPU temperature.
 - Russian UI only.
-- Windows 10/11, x64.
+- Windows 11, x64 (verified). Windows 10 is not verified.
 
 ## SmartScreen
 

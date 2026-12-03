@@ -61,3 +61,4 @@ One line each: date – decision – reason.
 2026-11-26 – S9-T3: release notes use `gh release create --generate-notes` (no hand-written notes file); `contents: write` only in release.yml, ci.yml pinned to `contents: read`.
 2026-11-26 – S9-T2: PerMonitorV2 verified at runtime (`GetProcessDpiAwareness` returned 2 on the release exe).
 2026-11-26 – S9-T2: winresource writes a leading space before the XML declaration in the manifest; Windows accepts it (known, left as is).
+2026-12-03 – Q3 closed: only Windows 11 is verified for 0.1; Windows 10 stays unverified (recorded in README limits). Q4 closed: variant (a), one week of use on the release exe passed, `v0.1.0` tagged on `main`. All 'MVP is done when' items ticked.
