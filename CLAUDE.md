@@ -1,13 +1,13 @@
 # TaskBar Windows
 
-A lightweight Windows 10/11 tray monitor in Rust: CPU, RAM, GPU temperature, Bluetooth LE battery and a timer as tray icons with drawn digits. The full specification is `docs/SPEC.md` – it is the single source of truth for scope and requirements. Read the relevant section before starting any task; do not rely on memory of it.
+A lightweight Windows 10/11 tray monitor in Rust: CPU, RAM, GPU temperature, mouse battery (2.4 GHz dongle) and a timer as tray icons with drawn digits. The full specification is `docs/SPEC.md` – it is the single source of truth for scope and requirements. Read the relevant section before starting any task; do not rely on memory of it.
 
 ## Hard constraints
 
 - Never read, write or print real secrets: `.env`, `.env.*` (except `.env.example`), key files. Secrets only come from environment variables.
 - Commits and PR descriptions carry no AI attribution: no `Co-Authored-By: Claude`, no "Generated with Claude Code" lines. The author is the human git user.
 - UI texts and user-facing errors are in Russian, kept in resource files (not in components). Code, comments, commits, docs are English.
-- No administrator rights and no drivers: only official Windows APIs, `asInvoker` manifest. DLLs (`nvml.dll`) are loaded at runtime; a missing DLL disables the source without errors.
+- No administrator rights and no drivers: only official Windows APIs, `asInvoker` manifest. Vendor DLLs, if ever needed, are loaded at runtime by full path; a missing DLL disables the source without errors.
 - No `unwrap()` outside tests (`clippy::unwrap_used = "deny"`). One error enum per crate, no `anyhow` / `thiserror`.
 - No async runtime, WebView or GUI framework. Memory budget: Private Bytes ≤ 10 MB after one hour, idle CPU < 0.5%; check both when adding a dependency.
 - Windows APIs: verify signatures against learn.microsoft.com or the `windows` crate docs via Context7, never from memory.
@@ -17,7 +17,7 @@ A lightweight Windows 10/11 tray monitor in Rust: CPU, RAM, GPU temperature, Blu
 
 ## Stack and layout
 
-Rust (MSVC, edition 2024), single binary crate `taskmon`, official `windows` crate for Win32 and WinRT, static CRT. Main thread: hidden window, message loop, 1 s timer, icons and CPU/RAM/GPU polling. One background thread for Bluetooth, results via `PostMessageW`.
+Rust (MSVC, edition 2024), single binary crate `traypulse`, official `windows` crate for Win32 (WinRT only after MVP), static CRT. Main thread: hidden window, message loop, 1 s timer, icons and CPU/RAM/GPU polling. One background thread for the mouse dongle (HID), results via `PostMessageW`.
 
 ```
 src/main.rs        entry, single instance, window, message loop
@@ -26,7 +26,7 @@ src/tray.rs        Shell_NotifyIconW, menu, notifications
 src/render.rs      text to HICON (GDI), pure formatting
 src/config.rs      TOML, defaults, autostart
 src/log.rs         file logger, panic hook
-src/sources/       cpu.rs, mem.rs, gpu.rs, ble.rs, timer.rs
+src/sources/       cpu.rs, mem.rs, gpu.rs, mouse.rs, timer.rs
 docs/              SPEC.md, tasks/, decisions.md, questions.md, guidelines/
 ```
 
@@ -69,9 +69,10 @@ Small decisions that do not need approval go to `docs/decisions.md` (date, decis
 
 ## Git
 
-`main` must always build and pass the check command · `feat/<id>-<slug>` short branches from fresh `main` (e.g. `feat/fr-4-3-search`), one per requirement or a complete part of it; `chore/<slug>` for setup work.
-One commit per atomic task, Conventional Commits: `feat(search): tsvector migration`.
-One MR/PR per branch into `main`, ideally under 400–500 changed lines, regular merge commit; do not rebase. Push only to your own branch; never to `main`; never force-push shared branches. Merges are done by humans.
+Two long-lived branches: `develop` is the integration branch, `main` holds releases only (humans merge `develop` into `main` and tag `v*`). Both must always build and pass the check command.
+`feat/<id>-<slug>` short branches from fresh `develop` (e.g. `feat/fr-4-3-cpu-usage`), one per requirement or a complete part of it; `chore/<slug>` for setup work.
+One commit per atomic task, Conventional Commits: `feat(cpu): usage from GetSystemTimes`.
+One MR/PR per branch into `develop`, ideally under 400–500 changed lines, regular merge commit; do not rebase. Push only to your own branch; never to `develop` or `main`; never force-push shared branches. Merges are done by humans.
 
 ## Tools
 

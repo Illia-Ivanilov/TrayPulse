@@ -1,0 +1,1466 @@
+//! Application state and message classification (pure, testable without a window).
+
+use crate::config::{self, Config};
+use crate::error::Error;
+use crate::render::{self, OwnedIcon};
+use crate::sources::gpu::Gpu;
+use crate::sources::mouse::{self, Update};
+use crate::sources::timer::{self, Mode, Timer};
+use crate::sources::{cpu, mem};
+use crate::tray::{self, WM_TRAY};
+use crate::{log, text, theme};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
+use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SM_CXSMICON, WM_APP, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_SETTINGCHANGE, WM_TIMER,
+};
+
+/// Posted by the mouse thread; `wparam` is `mouse::encode`.
+pub const WM_APP_MOUSE: u32 = WM_APP + 2;
+
+/// What a window message means for the app.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Event {
+    /// Explorer restarted; every icon must be added again.
+    TaskbarCreated,
+    /// Right click on a tray icon; screen coordinates of the anchor.
+    ShowMenu {
+        x: i32,
+        y: i32,
+    },
+    Command(MenuCommand),
+    /// Display or system setting changed; icon size or theme colour may differ.
+    StyleChanged,
+    /// The poll timer fired: sample CPU and RAM.
+    Tick,
+    /// Left click or keyboard select on the timer icon: start or pause.
+    TimerToggle,
+    /// The mouse thread reported a state.
+    Mouse(Update),
+}
+
+/// `NIN_SELECT | NINF_KEY` = 0x401 per shellapi.h. `NINF_KEY` and `NIN_SELECT` are in the `windows`
+/// crate; `NIN_KEYSELECT` itself is not, and the value is not on learn.microsoft.com: check by hand.
+const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
+
+/// Id of the poll timer on the hidden window.
+pub const POLL_TIMER_ID: usize = 1;
+/// Id of the one-shot timer set for the exact end of a countdown.
+pub const END_TIMER_ID: usize = 2;
+/// First id of the countdown items: `COUNTDOWN_BASE + index into config.timer_minutes`.
+const COUNTDOWN_BASE: u16 = 100;
+
+/// Items of the context menu; ids are the `WM_COMMAND` identifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuCommand {
+    Exit,
+    ToggleCpu,
+    ToggleRam,
+    ToggleAutostart,
+    Stopwatch,
+    Reset,
+    /// Index into `config.timer_minutes`.
+    Countdown(u8),
+}
+
+impl MenuCommand {
+    const FIXED: [MenuCommand; 6] = [
+        MenuCommand::Exit,
+        MenuCommand::ToggleCpu,
+        MenuCommand::ToggleRam,
+        MenuCommand::Stopwatch,
+        MenuCommand::Reset,
+        MenuCommand::ToggleAutostart,
+    ];
+
+    pub const fn id(self) -> u16 {
+        match self {
+            MenuCommand::Exit => 1,
+            MenuCommand::ToggleCpu => 2,
+            MenuCommand::ToggleRam => 3,
+            MenuCommand::Stopwatch => 4,
+            MenuCommand::Reset => 5,
+            MenuCommand::ToggleAutostart => 6,
+            MenuCommand::Countdown(i) => COUNTDOWN_BASE + i as u16,
+        }
+    }
+
+    pub fn from_id(id: u16) -> Option<MenuCommand> {
+        if let Some(index) = id.checked_sub(COUNTDOWN_BASE) {
+            return (usize::from(index) < config::MAX_TIMERS)
+                .then_some(MenuCommand::Countdown(index as u8));
+        }
+        Self::FIXED.into_iter().find(|c| c.id() == id)
+    }
+}
+
+/// Menu entries `(command id, text, checked)`; id 0 is a separator.
+pub fn menu_items(
+    visible: [bool; 5],
+    minutes: &[u32],
+    autostart: bool,
+) -> Vec<(u16, String, bool)> {
+    let mut items = vec![(
+        MenuCommand::Stopwatch.id(),
+        text::MENU_STOPWATCH.into(),
+        false,
+    )];
+    for (i, m) in minutes.iter().enumerate() {
+        items.push((
+            MenuCommand::Countdown(i as u8).id(),
+            text::timer_item(*m),
+            false,
+        ));
+    }
+    items.push((MenuCommand::Reset.id(), text::MENU_RESET.into(), false));
+    items.push((0, String::new(), false));
+    items.push((
+        MenuCommand::ToggleCpu.id(),
+        text::MENU_CPU.into(),
+        visible[Metric::Cpu as usize],
+    ));
+    items.push((
+        MenuCommand::ToggleRam.id(),
+        text::MENU_RAM.into(),
+        visible[Metric::Ram as usize],
+    ));
+    items.push((
+        MenuCommand::ToggleAutostart.id(),
+        text::MENU_AUTOSTART.into(),
+        autostart,
+    ));
+    items.push((0, String::new(), false));
+    items.push((MenuCommand::Exit.id(), text::MENU_EXIT.into(), false));
+    items
+}
+
+/// Maps a window message to an app event; `None` means "not ours".
+pub fn classify(msg: u32, wparam: WPARAM, lparam: LPARAM, taskbar_created: u32) -> Option<Event> {
+    // A registered id is never 0, so an unset id cannot match by accident.
+    if taskbar_created != 0 && msg == taskbar_created {
+        return Some(Event::TaskbarCreated);
+    }
+    match msg {
+        // Version 4: event in LOWORD(lparam); anchor in wparam (x low word, y high word, signed).
+        WM_TRAY if (lparam.0 as u32 & 0xFFFF) == WM_CONTEXTMENU => Some(Event::ShowMenu {
+            x: (wparam.0 & 0xFFFF) as u16 as i16 as i32,
+            y: ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32,
+        }),
+        // Left click / keyboard select; the icon id is HIWORD(lparam). Other icons: not ours.
+        WM_TRAY
+            if matches!(lparam.0 as u32 & 0xFFFF, NIN_SELECT | NIN_KEYSELECT)
+                && (lparam.0 as u32 >> 16) == Metric::Timer.id() =>
+        {
+            Some(Event::TimerToggle)
+        }
+        WM_APP_MOUSE => mouse::decode(wparam.0).map(Event::Mouse),
+        // Any setting change (incl. ImmersiveColorSet) re-reads the style; see docs/decisions.md.
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => Some(Event::StyleChanged),
+        WM_TIMER if wparam.0 == POLL_TIMER_ID || wparam.0 == END_TIMER_ID => Some(Event::Tick),
+        WM_COMMAND => MenuCommand::from_id((wparam.0 & 0xFFFF) as u16).map(Event::Command),
+        _ => None,
+    }
+}
+
+/// How icons are drawn: pixel size and text colour (0xRRGGBB).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Style {
+    pub size: i32,
+    pub color: u32,
+    /// Colour (0xRRGGBB) of a charging slot's digits.
+    pub charge_color: u32,
+}
+
+impl Style {
+    /// Digit colour of a slot.
+    fn slot_color(self, charging: bool) -> u32 {
+        if charging {
+            self.charge_color
+        } else {
+            self.color
+        }
+    }
+}
+
+/// Used when the system reports a non-positive small-icon size.
+const FALLBACK_ICON_SIZE: i32 = 16;
+
+/// Small-icon size at the system DPI (per spec) and the colour for the current theme.
+pub fn current_style() -> Style {
+    // SAFETY: plain queries without arguments or pointers.
+    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
+    let light = theme::read_light_theme();
+    Style {
+        size: if size > 0 { size } else { FALLBACK_ICON_SIZE },
+        color: theme::text_color(light),
+        charge_color: theme::charge_color(light),
+    }
+}
+
+/// Calls `apply` with `new` first and drops the old icon only afterwards (FR-2 AC6). An `apply`
+/// error is logged and `new` is kept anyway: `TaskbarCreated` adds it again.
+pub fn replace_icon(
+    slot: &mut OwnedIcon,
+    new: OwnedIcon,
+    apply: impl FnOnce(&OwnedIcon) -> Result<(), Error>,
+) {
+    if let Err(e) = apply(&new) {
+        log::log("ERROR", &e.to_string());
+    }
+    *slot = new; // drops the old icon
+}
+
+fn log_read_error(e: &Error) {
+    log::log("ERROR", &e.to_string());
+}
+
+/// Ok value, or `None` after logging the error if the previous read did not fail already.
+fn note<T>(failed: &mut bool, r: Result<T, Error>, mut log_error: impl FnMut(&Error)) -> Option<T> {
+    match r {
+        Ok(v) => {
+            *failed = false;
+            Some(v)
+        }
+        Err(e) => {
+            if !*failed {
+                log_error(&e);
+            }
+            *failed = true;
+            None
+        }
+    }
+}
+
+/// Which tray icon a value belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metric {
+    Cpu,
+    Ram,
+    Timer,
+    /// Appended last so the timer keeps id 3 (pinned icons are identified by `uID`).
+    Gpu,
+    /// Appended after the GPU, id 5.
+    Mouse,
+}
+
+impl Metric {
+    pub const ALL: [Metric; 5] = [
+        Metric::Cpu,
+        Metric::Ram,
+        Metric::Timer,
+        Metric::Gpu,
+        Metric::Mouse,
+    ];
+
+    /// `uID` of the tray icon (FR-1.2: one per metric); never 0.
+    pub const fn id(self) -> u32 {
+        self as u32 + 1
+    }
+}
+
+/// One tray icon: what is drawn and shown now.
+pub struct Slot {
+    pub id: u32,
+    pub icon: OwnedIcon,
+    pub text: String,
+    pub tip: String,
+    pub visible: bool,
+    /// Drawn in `Style::charge_color`.
+    pub charging: bool,
+}
+
+/// State reachable from the window procedure; `slots` is indexed by `Metric as usize`.
+pub struct State {
+    pub slots: [Slot; 5],
+    pub style: Style,
+    cpu: cpu::Cpu,
+    timer: Timer,
+    /// `None` when no GPU adapter reports a temperature; the GPU slot then stays hidden (FR-6 AC1).
+    gpu: Option<Gpu>,
+    /// Last read of each source failed; logged only on the ok-to-error transition.
+    cpu_failed: bool,
+    mem_failed: bool,
+    pub config: Config,
+    /// Where `save_config` writes; `None` when `APPDATA` is unset.
+    pub config_path: Option<PathBuf>,
+}
+
+impl State {
+    pub fn new(config: Config) -> Result<State, Error> {
+        let style = current_style();
+        let shown = render::format_value(None);
+        let icons = config.icons;
+        let slot = |m: Metric, shown: String, tip: String| -> Result<Slot, Error> {
+            Ok(Slot {
+                id: m.id(),
+                icon: render::icon(&shown, style.size, style.color)?,
+                text: shown,
+                tip,
+                visible: true,
+                charging: false,
+            })
+        };
+        Ok(State {
+            slots: [
+                Slot {
+                    visible: icons.cpu,
+                    ..slot(Metric::Cpu, shown.clone(), text::cpu_tip(None))?
+                },
+                Slot {
+                    visible: icons.ram,
+                    ..slot(Metric::Ram, shown, text::ram_tip(None, 0, 0))?
+                },
+                slot(
+                    Metric::Timer,
+                    render::format_value(Some(0)),
+                    text::timer_tip(true, false, "0:00"),
+                )?,
+                Slot {
+                    visible: false,
+                    ..slot(Metric::Gpu, render::format_value(None), text::gpu_tip(None))?
+                },
+                Slot {
+                    visible: false,
+                    ..slot(
+                        Metric::Mouse,
+                        render::format_value(None),
+                        text::mouse_tip(None),
+                    )?
+                },
+            ],
+            style,
+            cpu: cpu::Cpu::default(),
+            timer: Timer::new(Mode::Stopwatch),
+            gpu: None,
+            cpu_failed: false,
+            mem_failed: false,
+            config,
+            config_path: None,
+        })
+    }
+
+    /// Enables the GPU source and makes its icon visible.
+    pub fn set_gpu(&mut self, gpu: Gpu) {
+        self.gpu = Some(gpu);
+        self.slots[Metric::Gpu as usize].visible = true;
+    }
+
+    /// Polls the GPU (paced by `Gpu`) and shows the value; no-op without a GPU source.
+    pub fn gpu_to(
+        &mut self,
+        now: Instant,
+        apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) {
+        let Some(v) = self.gpu.as_mut().and_then(|g| g.poll(now, log_read_error)) else {
+            return;
+        };
+        if let Err(e) = self.update_to(
+            Metric::Gpu,
+            render::format_value(v),
+            text::gpu_tip(v),
+            apply,
+        ) {
+            log::log("ERROR", &e.to_string());
+        }
+    }
+
+    /// Shows a mouse update. `Absent` changes nothing. The icon stays hidden until the first
+    /// other update (`Lost` included: the dongle exists, docs/decisions.md); returns `true` when
+    /// the slot has just become visible and the caller must add the tray icon.
+    pub fn mouse_to(
+        &mut self,
+        u: Update,
+        apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) -> bool {
+        let st = match u {
+            Update::Absent => return false,
+            Update::Lost => None,
+            Update::State(s) => Some(s),
+        };
+        // Asleep or lost: a dash in the normal colour, even on the dock.
+        let awake = st.filter(|s| s.connected);
+        let value = awake.map(|s| u32::from(s.percent));
+        let charging = awake.is_some_and(|s| s.charging);
+        let was_visible = self.slots[Metric::Mouse as usize].visible;
+        let r = self.update_colored_to(
+            Metric::Mouse,
+            render::format_value(value),
+            text::mouse_tip(st),
+            charging,
+            apply,
+        );
+        if let Err(e) = r {
+            log::log("ERROR", &e.to_string());
+            return false;
+        }
+        self.slots[Metric::Mouse as usize].visible = true;
+        !was_visible
+    }
+
+    /// Flips the metric's visibility and returns the new value. `None` if refused: the last
+    /// visible icon stays (Q1), otherwise there would be no menu left to exit from.
+    pub fn toggle(&mut self, metric: Metric) -> Option<bool> {
+        let shown = self.slots.iter().filter(|s| s.visible).count();
+        let slot = &mut self.slots[metric as usize];
+        if slot.visible && shown == 1 {
+            return None;
+        }
+        let show = !slot.visible;
+        self.set_visible(metric, show);
+        Some(show)
+    }
+
+    /// Sets the slot's visibility and mirrors it into the config (CPU and RAM only).
+    pub fn set_visible(&mut self, metric: Metric, visible: bool) {
+        self.slots[metric as usize].visible = visible;
+        match metric {
+            Metric::Cpu => self.config.icons.cpu = visible,
+            Metric::Ram => self.config.icons.ram = visible,
+            _ => {}
+        }
+    }
+
+    /// Saves the config to `config_path`; an error is logged, never shown.
+    pub fn save_config(&self) {
+        let Some(p) = &self.config_path else { return };
+        if let Err(e) = config::save(p, &self.config) {
+            log::log("ERROR", &format!("cannot save settings: {e}"));
+        }
+    }
+
+    /// Samples CPU and RAM and updates both icons. A failed read shows «–» and is logged once.
+    pub fn tick(&mut self, hwnd: HWND) {
+        let value = note(&mut self.cpu_failed, cpu::read(), log_read_error)
+            .and_then(|t| self.cpu.sample(t));
+        self.report(hwnd, Metric::Cpu, value, text::cpu_tip(value));
+
+        let mem = note(&mut self.mem_failed, mem::read(), log_read_error);
+        let tip = text::ram_tip(
+            mem.map(|m| m.load),
+            mem.map_or(0, |m| mem::tenths_of_gb(m.used())),
+            mem.map_or(0, |m| mem::tenths_of_gb(m.total)),
+        );
+        self.report(hwnd, Metric::Ram, mem.map(|m| m.load), tip);
+
+        self.gpu_to(Instant::now(), |id, icon, tip| {
+            tray::modify(hwnd, id, icon, tip)
+        });
+        self.refresh_timer(hwnd);
+    }
+
+    /// Applies a timer menu command: a mode item replaces the timer and starts it at once (Q1 e).
+    pub fn timer_command(&mut self, c: MenuCommand, now: Instant) {
+        let mode = match c {
+            MenuCommand::Stopwatch => Mode::Stopwatch,
+            MenuCommand::Countdown(i) => match self.config.timer_minutes.get(usize::from(i)) {
+                Some(m) => Mode::Countdown(Duration::from_secs(u64::from(*m) * 60)),
+                None => return,
+            },
+            MenuCommand::Reset => {
+                self.timer.reset(now);
+                return;
+            }
+            _ => return,
+        };
+        self.timer = Timer::new(mode);
+        self.timer.toggle(now);
+    }
+
+    /// `timer_to` now, applied to the real tray icon; notifies once when a countdown ends. A
+    /// failed notification is logged, not retried.
+    pub fn refresh_timer(&mut self, hwnd: HWND) {
+        let finished = self.timer_to(Instant::now(), |id, icon, tip| {
+            tray::modify(hwnd, id, icon, tip)
+        });
+        if finished
+            && let Err(e) = tray::notify(
+                hwnd,
+                Metric::Timer.id(),
+                text::NOTIFY_TITLE,
+                &self.finished_body(),
+            )
+        {
+            log::log("ERROR", &e.to_string());
+        }
+    }
+
+    /// Delay for the one-shot end timer, see `timer::end_delay_ms`.
+    pub fn end_delay(&self, now: Instant) -> Option<u32> {
+        timer::end_delay_ms(&self.timer, now)
+    }
+
+    /// Notification text for the countdown that just ended.
+    fn finished_body(&self) -> String {
+        let minutes = match self.timer.mode() {
+            Mode::Countdown(d) => d.as_secs() / 60,
+            Mode::Stopwatch => 0,
+        };
+        text::notify_body(u32::try_from(minutes).unwrap_or(u32::MAX))
+    }
+
+    /// Starts or pauses the timer (the field stays private to this module).
+    pub fn toggle_timer(&mut self, now: Instant) {
+        self.timer.toggle(now);
+    }
+
+    /// Polls the timer and shows its value on the third icon. Returns `true` once when a
+    /// countdown has just finished, even if showing the value failed (that error is logged).
+    pub fn timer_to(
+        &mut self,
+        now: Instant,
+        apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) -> bool {
+        let finished = self.timer.poll(now);
+        let text = render::format_value(Some(timer::icon_value(&self.timer, now)));
+        let (stopwatch, shown) = match self.timer.mode() {
+            Mode::Stopwatch => (true, timer::clock(self.timer.elapsed(now), false)),
+            Mode::Countdown(_) => (
+                false,
+                timer::clock(self.timer.remaining(now).unwrap_or_default(), true),
+            ),
+        };
+        let tip = text::timer_tip(stopwatch, self.timer.is_paused(), &shown);
+        if let Err(e) = self.update_to(Metric::Timer, text, tip, apply) {
+            log::log("ERROR", &e.to_string());
+        }
+        finished
+    }
+
+    fn report(&mut self, hwnd: HWND, metric: Metric, value: Option<u32>, tip: String) {
+        if let Err(e) = self.update(hwnd, metric, render::format_value(value), tip) {
+            log::log("ERROR", &e.to_string());
+        }
+    }
+
+    /// Icons for every slot's own text in `style`; all or nothing.
+    fn render_all(&self, style: Style) -> Result<Vec<OwnedIcon>, Error> {
+        (self.slots.iter())
+            .map(|s| {
+                Ok(render::icon(
+                    &s.text,
+                    style.size,
+                    style.slot_color(s.charging),
+                )?)
+            })
+            .collect()
+    }
+
+    /// Re-reads the style and redraws visible icons in place (`NIM_MODIFY`) only if it changed.
+    pub fn restyle(&mut self, hwnd: HWND) -> Result<(), Error> {
+        self.restyle_to(current_style(), |id, icon, tip| {
+            tray::modify(hwnd, id, icon, tip)
+        })
+    }
+
+    /// Switches to `style`; does nothing (no `apply`, same icons) if it equals the current one.
+    /// `apply` is called for visible slots only.
+    pub fn restyle_to(
+        &mut self,
+        style: Style,
+        mut apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if style == self.style {
+            return Ok(());
+        }
+        let icons = self.render_all(style)?;
+        self.style = style;
+        for (slot, new) in self.slots.iter_mut().zip(icons) {
+            if slot.visible {
+                let id = slot.id;
+                replace_icon(&mut slot.icon, new, |i| apply(id, i, &slot.tip));
+            } else {
+                slot.icon = new;
+            }
+        }
+        Ok(())
+    }
+
+    /// Shows `text` and `tip` on the metric's icon. No redraw if the text is unchanged, no
+    /// `apply` if nothing changed; a hidden slot only stores the values.
+    pub fn update_to(
+        &mut self,
+        metric: Metric,
+        text: String,
+        tip: String,
+        apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.update_colored_to(metric, text, tip, false, apply)
+    }
+
+    /// Like `update_to`, but also redraws when `charging` changes and draws in `charge_color`
+    /// while it is set.
+    pub fn update_colored_to(
+        &mut self,
+        metric: Metric,
+        text: String,
+        tip: String,
+        charging: bool,
+        mut apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let style = self.style;
+        let slot = &mut self.slots[metric as usize];
+        if slot.text == text && slot.charging == charging {
+            if slot.tip != tip {
+                slot.tip = tip;
+                // Returned, not logged like in replace_icon: no icon to keep, the next tick retries.
+                if slot.visible {
+                    apply(slot.id, &slot.icon, &slot.tip)?;
+                }
+            }
+            return Ok(());
+        }
+        let new = render::icon(&text, style.size, style.slot_color(charging))?;
+        slot.text = text;
+        slot.charging = charging;
+        slot.tip = tip;
+        if slot.visible {
+            let id = slot.id;
+            replace_icon(&mut slot.icon, new, |i| apply(id, i, &slot.tip));
+        } else {
+            slot.icon = new;
+        }
+        Ok(())
+    }
+
+    pub fn update(
+        &mut self,
+        hwnd: HWND,
+        metric: Metric,
+        text: String,
+        tip: String,
+    ) -> Result<(), Error> {
+        self.update_to(metric, text, tip, |id, icon, tip| {
+            tray::modify(hwnd, id, icon, tip)
+        })
+    }
+
+    /// Explorer restarted: redraw with the current style and add every visible icon again. A
+    /// failed redraw keeps the old icons and style; each failed add is logged on its own.
+    pub fn readd(&mut self, hwnd: HWND) {
+        let style = current_style();
+        match self.render_all(style) {
+            Ok(icons) => {
+                self.style = style;
+                for (slot, icon) in self.slots.iter_mut().zip(icons) {
+                    slot.icon = icon;
+                }
+            }
+            Err(e) => log::log("ERROR", &e.to_string()),
+        }
+        for slot in self.slots.iter().filter(|s| s.visible) {
+            if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
+                log::log("ERROR", &e.to_string());
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use windows::Win32::UI::WindowsAndMessaging::WM_PAINT;
+
+    #[test]
+    fn fr_1_2_taskbar_created_message_maps_to_readd() {
+        assert_eq!(
+            classify(0xC123, WPARAM(0), LPARAM(0), 0xC123),
+            Some(Event::TaskbarCreated)
+        );
+    }
+
+    #[test]
+    fn fr_1_3_menu_command_from_id() {
+        assert_eq!(
+            MenuCommand::from_id(MenuCommand::Exit.id()),
+            Some(MenuCommand::Exit)
+        );
+        assert_eq!(MenuCommand::from_id(999), None);
+    }
+
+    #[test]
+    fn fr_1_3_context_menu_callback_maps_to_show_menu() {
+        // x = 100, y = -5 (negative on a monitor left of the primary), icon id 1 in HIWORD(lparam).
+        let wparam = WPARAM(100 | (((-5i16) as u16 as usize) << 16));
+        let lparam = LPARAM((1 << 16) | WM_CONTEXTMENU as isize);
+        assert_eq!(
+            classify(WM_TRAY, wparam, lparam, 0xC123),
+            Some(Event::ShowMenu { x: 100, y: -5 })
+        );
+        // Other tray events (e.g. mouse move) are ignored.
+        assert_eq!(classify(WM_TRAY, wparam, LPARAM(0x200), 0xC123), None);
+    }
+
+    #[test]
+    fn fr_1_3_wm_command_maps_to_exit() {
+        let wparam = WPARAM(MenuCommand::Exit.id() as usize);
+        assert_eq!(
+            classify(WM_COMMAND, wparam, LPARAM(0), 0xC123),
+            Some(Event::Command(MenuCommand::Exit))
+        );
+        assert_eq!(classify(WM_COMMAND, WPARAM(999), LPARAM(0), 0xC123), None);
+    }
+
+    #[test]
+    fn fr_2_ac5_display_and_setting_change_map_to_style_changed() {
+        for msg in [WM_DISPLAYCHANGE, WM_SETTINGCHANGE] {
+            assert_eq!(
+                classify(msg, WPARAM(0), LPARAM(0), 0xC123),
+                Some(Event::StyleChanged)
+            );
+        }
+    }
+
+    #[test]
+    fn fr_2_ac6_old_icon_destroyed_after_modify() {
+        use windows::Win32::Graphics::Gdi::DeleteObject;
+        use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+        let _g = render::gdi_lock();
+        let valid = |h| {
+            let mut info = ICONINFO::default();
+            // SAFETY: GetIconInfo validates the handle; returned bitmaps are freed right here.
+            let ok = unsafe { GetIconInfo(h, &mut info) }.is_ok();
+            if ok {
+                // SAFETY: bitmaps from GetIconInfo belong to the caller.
+                unsafe {
+                    let _ = DeleteObject(info.hbmMask.into());
+                    let _ = DeleteObject(info.hbmColor.into());
+                }
+            }
+            ok
+        };
+        let mut slot = render::icon("1", 16, 0xFF_FFFF).expect("icon");
+        let old = slot.handle();
+        let new = render::icon("2", 16, 0xFF_FFFF).expect("icon");
+        let new_raw = new.handle();
+        replace_icon(&mut slot, new, |n| {
+            assert_eq!(n.handle(), new_raw);
+            assert!(valid(old), "old icon must still exist during modify");
+            Ok(())
+        });
+        assert!(!valid(old));
+        assert!(valid(slot.handle()));
+    }
+
+    #[test]
+    fn fr_2_ac5_restyle_only_when_style_differs() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let before: Vec<_> = state.slots.iter().map(|s| s.icon.handle()).collect();
+        let same = state.style;
+        let mut calls = 0;
+        state
+            .restyle_to(same, |_, _, _| {
+                calls += 1;
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(calls, 0);
+        for (slot, b) in state.slots.iter().zip(&before) {
+            assert_eq!(slot.icon.handle(), *b);
+        }
+        let other = Style {
+            color: same.color ^ 0xFF_FFFF,
+            ..same
+        };
+        state
+            .restyle_to(other, |_, _, _| {
+                calls += 1;
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(calls, 3); // one per visible slot
+        assert_eq!(state.style, other);
+        for (slot, b) in state.slots.iter().zip(&before) {
+            assert_ne!(slot.icon.handle(), *b);
+        }
+    }
+
+    /// ARGB pixels of an icon's colour bitmap (`size` x `size`).
+    fn icon_pixels(icon: &OwnedIcon, size: i32) -> Vec<u32> {
+        use windows::Win32::Graphics::Gdi::{DeleteObject, GetBitmapBits};
+        use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+        let mut out = vec![0u32; (size * size) as usize];
+        let mut info = ICONINFO::default();
+        // SAFETY: valid handle; `out` holds size*size u32 = the byte count passed; bitmaps freed here.
+        unsafe {
+            GetIconInfo(icon.handle(), &mut info).expect("info");
+            let n = GetBitmapBits(
+                info.hbmColor,
+                (out.len() * 4) as i32,
+                out.as_mut_ptr().cast(),
+            );
+            let _ = DeleteObject(info.hbmMask.into());
+            let _ = DeleteObject(info.hbmColor.into());
+            assert_eq!(n as usize, out.len() * 4);
+        }
+        out
+    }
+
+    #[test]
+    fn fr_7_ac6_charging_change_redraws_same_text() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let (mut redraws, mut applies) = (0, 0);
+        for charging in [false, true, true, false] {
+            let before = state.slots[Metric::Cpu as usize].icon.handle();
+            state
+                .update_colored_to(Metric::Cpu, "40".into(), "t".into(), charging, |_, _, _| {
+                    applies += 1;
+                    Ok(())
+                })
+                .expect("update");
+            let slot = &state.slots[Metric::Cpu as usize];
+            assert_eq!(slot.charging, charging);
+            let style = state.style;
+            let want = render::pixels("40", style.size, style.slot_color(charging)).expect("px");
+            assert_eq!(icon_pixels(&slot.icon, style.size), want);
+            if slot.icon.handle() != before {
+                redraws += 1;
+            }
+        }
+        // first "40" (text change), then charging on and off; the repeated charging call is a no-op
+        assert_eq!((redraws, applies), (3, 3));
+    }
+
+    #[test]
+    fn fr_7_ac6_restyle_keeps_charging_colour() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        state
+            .update_colored_to(Metric::Cpu, "40".into(), "t".into(), true, |_, _, _| Ok(()))
+            .expect("update");
+        let other = Style {
+            charge_color: state.style.charge_color ^ 0xFF_FFFF,
+            ..state.style
+        };
+        let before = state.slots[Metric::Cpu as usize].icon.handle();
+        state.restyle_to(other, |_, _, _| Ok(())).expect("restyle");
+        let slot = &state.slots[Metric::Cpu as usize];
+        assert!(slot.charging);
+        assert_ne!(slot.icon.handle(), before);
+        let want = render::pixels("40", other.size, other.charge_color).expect("px");
+        assert_eq!(icon_pixels(&slot.icon, other.size), want);
+        let plain = render::pixels("40", other.size, other.color).expect("px");
+        assert_ne!(want, plain);
+    }
+
+    #[test]
+    fn fr_4_ac3_redraw_count_equals_value_changes() {
+        let _g = render::gdi_lock();
+        for metric in [Metric::Cpu, Metric::Ram] {
+            let mut state = State::new(Config::default()).expect("state");
+            let (mut redraws, mut applies) = (0, 0);
+            for v in [None, Some(5), Some(5), Some(7), Some(7), None, Some(7)] {
+                let tip = match metric {
+                    Metric::Cpu => text::cpu_tip(v),
+                    _ => text::ram_tip(v, 0, 0),
+                };
+                let before = state.slots[metric as usize].icon.handle();
+                state
+                    .update_to(metric, render::format_value(v), tip, |_, _, _| {
+                        applies += 1;
+                        Ok(())
+                    })
+                    .expect("update");
+                if state.slots[metric as usize].icon.handle() != before {
+                    redraws += 1;
+                }
+            }
+            assert_eq!((redraws, applies), (4, 4));
+        }
+    }
+
+    #[test]
+    fn fr_3_ac2_tip_only_change_does_not_redraw() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let before = state.slots[Metric::Cpu as usize].icon.handle();
+        let mut applies = 0;
+        let same_text = state.slots[Metric::Cpu as usize].text.clone();
+        state
+            .update_to(Metric::Cpu, same_text, "other".into(), |_, _, tip| {
+                assert_eq!(tip, "other");
+                applies += 1;
+                Ok(())
+            })
+            .expect("update");
+        assert_eq!(applies, 1);
+        assert_eq!(state.slots[Metric::Cpu as usize].icon.handle(), before);
+    }
+
+    #[test]
+    fn fr_5_ac7_end_timer_maps_to_tick() {
+        assert_ne!(POLL_TIMER_ID, END_TIMER_ID);
+        assert_eq!(
+            classify(WM_TIMER, WPARAM(END_TIMER_ID), LPARAM(0), 0xC123),
+            Some(Event::Tick)
+        );
+    }
+
+    #[test]
+    fn fr_3_ac2_timer_message_maps_to_tick() {
+        assert_eq!(
+            classify(WM_TIMER, WPARAM(POLL_TIMER_ID), LPARAM(0), 0xC123),
+            Some(Event::Tick)
+        );
+        assert_eq!(
+            classify(WM_TIMER, WPARAM(END_TIMER_ID + 1), LPARAM(0), 0xC123),
+            None
+        );
+    }
+
+    #[test]
+    fn fr_3_ac2_poll_interval_is_one_second() {
+        assert_eq!(Config::default().poll_interval_ms, 1000);
+    }
+
+    #[test]
+    fn fr_3_ac2_note_logs_only_on_transition() {
+        let mut failed = false;
+        let mut logged = 0;
+        let mut run = |failed: &mut bool, ok: bool| {
+            let r = if ok {
+                Ok(1)
+            } else {
+                Err(Error::Windows(windows::core::Error::empty()))
+            };
+            note(failed, r, |_| logged += 1)
+        };
+        assert_eq!(run(&mut failed, true), Some(1));
+        assert_eq!(run(&mut failed, false), None);
+        assert_eq!(run(&mut failed, false), None);
+        assert!(failed);
+        assert_eq!(run(&mut failed, true), Some(1));
+        assert!(!failed);
+        assert_eq!(run(&mut failed, false), None);
+        assert_eq!(logged, 2);
+    }
+
+    #[test]
+    fn fr_5_ac4_menu_commands_round_trip() {
+        let mut all = vec![
+            MenuCommand::Exit,
+            MenuCommand::ToggleCpu,
+            MenuCommand::ToggleRam,
+            MenuCommand::Stopwatch,
+            MenuCommand::Reset,
+            MenuCommand::ToggleAutostart,
+        ];
+        all.extend((0..config::MAX_TIMERS as u8).map(MenuCommand::Countdown));
+        for c in &all {
+            assert_eq!(MenuCommand::from_id(c.id()), Some(*c));
+            assert_eq!(
+                classify(WM_COMMAND, WPARAM(c.id() as usize), LPARAM(0), 0xC123),
+                Some(Event::Command(*c))
+            );
+        }
+        assert!(all.iter().all(|a| a.id() != 0));
+        assert!(
+            all.iter()
+                .all(|a| all.iter().filter(|b| a.id() == b.id()).count() == 1)
+        );
+        assert_eq!(
+            MenuCommand::from_id(COUNTDOWN_BASE + config::MAX_TIMERS as u16),
+            None
+        );
+        assert_eq!(MenuCommand::from_id(0), None);
+    }
+
+    #[test]
+    fn fr_5_ac4_menu_items_order() {
+        let minutes = Config::default().timer_minutes;
+        let items = menu_items([true, false, true, true, true], &minutes, true);
+        let shape: Vec<(u16, &str, bool)> =
+            items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
+        let mut expected = vec![(4, "Секундомер", false)];
+        let texts: Vec<String> = minutes.iter().map(|m| format!("Таймер {m} мин")).collect();
+        for (i, t) in texts.iter().enumerate() {
+            expected.push((100 + i as u16, t.as_str(), false));
+        }
+        expected.extend([
+            (5, "Сброс", false),
+            (0, "", false),
+            (2, "CPU", true),
+            (3, "RAM", false),
+            (6, "Автозапуск", true),
+            (0, "", false),
+            (1, "Выход", false),
+        ]);
+        assert_eq!(shape, expected);
+    }
+
+    #[test]
+    fn fr_8_ac1_custom_timer_list_in_menu() {
+        let items = menu_items([true; 5], &[3, 90], false);
+        let timers: Vec<_> = items
+            .iter()
+            .filter(|(i, _, _)| (100..110).contains(i))
+            .map(|(i, t, _)| (*i, t.as_str()))
+            .collect();
+        assert_eq!(timers, [(100, "Таймер 3 мин"), (101, "Таймер 90 мин")]);
+    }
+
+    #[test]
+    fn fr_8_ac1_countdown_uses_config_minutes() {
+        let _g = render::gdi_lock();
+        let config = Config {
+            timer_minutes: vec![3, 90],
+            ..Config::default()
+        };
+        let mut state = State::new(config).expect("state");
+        let t0 = Instant::now();
+        state.timer_command(MenuCommand::Countdown(1), t0);
+        assert_eq!(
+            state.timer.mode(),
+            Mode::Countdown(Duration::from_secs(90 * 60))
+        );
+        assert!(state.timer.is_running());
+        state.timer_command(MenuCommand::Stopwatch, t0);
+        state.timer_command(MenuCommand::Countdown(5), t0);
+        assert_eq!(state.timer.mode(), Mode::Stopwatch);
+    }
+
+    #[test]
+    fn fr_5_ac4_choose_countdown_starts() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let t0 = Instant::now();
+        let text = |s: &State| s.slots[Metric::Timer as usize].text.clone();
+        state.timer_command(MenuCommand::Countdown(3), t0);
+        assert_eq!(
+            state.timer.mode(),
+            Mode::Countdown(Duration::from_secs(25 * 60))
+        );
+        assert!(state.timer.is_running());
+        state.timer_to(t0, |_, _, _| Ok(()));
+        assert_eq!(text(&state), "25");
+        state.timer_command(MenuCommand::Reset, t0 + Duration::from_secs(90));
+        assert!(!state.timer.is_running());
+        state.timer_to(t0 + Duration::from_secs(90), |_, _, _| Ok(()));
+        assert_eq!(text(&state), "25");
+        state.timer_command(MenuCommand::Stopwatch, t0);
+        assert_eq!(state.timer.mode(), Mode::Stopwatch);
+        assert!(state.timer.is_running());
+    }
+
+    #[test]
+    fn fr_4_toggle_visibility() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        assert_eq!(state.toggle(Metric::Cpu), Some(false));
+        assert_eq!(state.toggle(Metric::Ram), Some(false));
+        assert!(state.slots[Metric::Timer as usize].visible);
+        assert_eq!(state.toggle(Metric::Cpu), Some(true));
+        assert_eq!(state.toggle(Metric::Ram), Some(true));
+    }
+
+    fn temp_cfg(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("traypulse-test-{}-app-{name}", std::process::id()))
+    }
+
+    #[test]
+    fn fr_8_ac1_state_applies_visible_icons() {
+        let _g = render::gdi_lock();
+        let mut config = Config::default();
+        config.icons.cpu = false;
+        let mut state = State::new(config).expect("state");
+        assert!(!state.slots[Metric::Cpu as usize].visible);
+        assert!(state.slots[Metric::Ram as usize].visible);
+        assert!(state.slots[Metric::Timer as usize].visible);
+        let mut ids = Vec::new();
+        let mut style = state.style;
+        style.color = (style.color + 1) & 0x00FF_FFFF;
+        state
+            .restyle_to(style, |id, _, _| {
+                ids.push(id);
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(ids.len(), 2);
+        assert!(!ids.contains(&Metric::Cpu.id()));
+    }
+
+    #[test]
+    fn fr_8_ac3_toggle_updates_config() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        assert_eq!(state.toggle(Metric::Ram), Some(false));
+        assert!(!state.config.icons.ram);
+        assert_eq!(state.toggle(Metric::Ram), Some(true));
+        assert!(state.config.icons.ram);
+    }
+
+    #[test]
+    fn fr_8_ac3_refused_toggle_keeps_config() {
+        let _g = render::gdi_lock();
+        let mut config = Config::default();
+        config.icons.cpu = false;
+        config.icons.ram = false;
+        let mut state = State::new(config.clone()).expect("state");
+        // Only CPU is visible now: the last visible icon.
+        state.set_visible(Metric::Timer, false);
+        state.set_visible(Metric::Cpu, true);
+        let before = state.config.clone();
+        assert_eq!(state.toggle(Metric::Cpu), None);
+        assert_eq!(state.config, before);
+    }
+
+    #[test]
+    fn fr_8_ac3_toggle_then_save_round_trip() {
+        let _g = render::gdi_lock();
+        let dir = temp_cfg("save");
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = config::path_in(&dir);
+        let mut state = State::new(Config::default()).expect("state");
+        state.config_path = Some(path.clone());
+        assert_eq!(state.toggle(Metric::Cpu), Some(false));
+        state.save_config();
+        let c = config::load(&path, |_, _| panic!("no log"));
+        assert!(!c.icons.cpu && c.icons.ram);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fr_4_hidden_slot_updates_without_apply() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        assert_eq!(state.toggle(Metric::Cpu), Some(false));
+        state
+            .update_to(Metric::Cpu, "42".into(), "tip".into(), |_, _, _| {
+                panic!("apply on a hidden slot")
+            })
+            .expect("update");
+        assert_eq!(state.slots[Metric::Cpu as usize].text, "42");
+    }
+
+    #[test]
+    fn fr_1_2_metric_ids_are_distinct() {
+        assert_ne!(Metric::Cpu.id(), Metric::Ram.id());
+        assert_ne!(Metric::Cpu.id(), Metric::Timer.id());
+        assert_ne!(Metric::Ram.id(), Metric::Timer.id());
+        assert_eq!(Metric::Timer.id(), 3);
+        assert_eq!(Metric::Gpu.id(), 4);
+        assert_eq!(Metric::Mouse.id(), 5);
+        assert_eq!(Metric::ALL.len(), 5);
+        assert!(Metric::ALL.iter().all(|m| m.id() != 0));
+        assert!(
+            Metric::ALL
+                .iter()
+                .all(|a| Metric::ALL.iter().filter(|b| a.id() == b.id()).count() == 1)
+        );
+    }
+
+    /// Scripted GPU source: results are popped in order; an empty queue is an error.
+    struct FakeGpu(std::collections::VecDeque<Option<u32>>);
+
+    impl crate::sources::gpu::GpuTemp for FakeGpu {
+        fn read(&mut self) -> Result<u32, Error> {
+            self.0.pop_front().flatten().ok_or(Error::Gpu("fake"))
+        }
+        fn reinit(&mut self) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    fn state_with_gpu(reads: &[Option<u32>]) -> State {
+        let mut state = State::new(Config::default()).expect("state");
+        state.set_gpu(Gpu::new(
+            Box::new(FakeGpu(reads.iter().copied().collect())),
+            state.config.gpu_interval(),
+            crate::sources::gpu::GPU_RETRY,
+        ));
+        state
+    }
+
+    #[test]
+    fn fr_6_ac1_init_error_hides_icon() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        assert!(!state.slots[Metric::Gpu as usize].visible);
+        let t0 = Instant::now();
+        for n in 0..10 {
+            state.gpu_to(t0 + Duration::from_secs(n), |_, _, _| {
+                panic!("apply without a GPU source")
+            });
+        }
+        let other = Style {
+            color: state.style.color ^ 0xFF_FFFF,
+            ..state.style
+        };
+        let mut calls = 0;
+        state
+            .restyle_to(other, |id, _, _| {
+                assert_ne!(id, Metric::Gpu.id());
+                calls += 1;
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn fr_6_ac4_fake_read_shows_value() {
+        let _g = render::gdi_lock();
+        let mut state = state_with_gpu(&[Some(54), Some(54), Some(55)]);
+        assert!(state.slots[Metric::Gpu as usize].visible);
+        let t0 = Instant::now();
+        let (mut redraws, mut shown) = (0, vec![]);
+        for i in 0..3 {
+            let before = state.slots[Metric::Gpu as usize].icon.handle();
+            state.gpu_to(t0 + Duration::from_secs(i * 2), |_, _, _| Ok(()));
+            let slot = &state.slots[Metric::Gpu as usize];
+            redraws += u32::from(slot.icon.handle() != before);
+            shown.push(slot.text.clone());
+        }
+        assert_eq!(shown, ["54", "54", "55"]);
+        assert_eq!(redraws, 2);
+        assert_eq!(state.slots[Metric::Gpu as usize].tip, "GPU: 55 °C");
+    }
+
+    #[test]
+    fn fr_6_ac3_fake_error_shows_dash() {
+        let _g = render::gdi_lock();
+        let mut state = state_with_gpu(&[Some(54), None]);
+        let t0 = Instant::now();
+        state.gpu_to(t0, |_, _, _| Ok(()));
+        assert_eq!(state.slots[Metric::Gpu as usize].text, "54");
+        state.gpu_to(t0 + Duration::from_secs(2), |_, _, _| Ok(()));
+        let slot = &state.slots[Metric::Gpu as usize];
+        assert_eq!(slot.text, render::NO_VALUE);
+        assert_eq!(slot.tip, "GPU: –");
+        assert!(slot.visible);
+    }
+
+    #[test]
+    fn fr_5_ac6_stopped_timer_not_redrawn() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let before = state.slots[Metric::Timer as usize].icon.handle();
+        let t0 = Instant::now();
+        for n in 0..120 {
+            let finished = state.timer_to(t0 + Duration::from_secs(n), |_, _, _| {
+                panic!("apply for a stopped timer")
+            });
+            assert!(!finished);
+        }
+        assert_eq!(state.slots[Metric::Timer as usize].icon.handle(), before);
+    }
+
+    #[test]
+    fn fr_5_ac6_running_countdown_redraws_only_on_change() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let t0 = Instant::now();
+        state.timer = Timer::new(Mode::Countdown(Duration::from_secs(120)));
+        state.timer.toggle(t0);
+        let (mut redraws, mut applies, mut finished) = (0, 0, 0);
+        let mut expected = 0;
+        let mut last = 0;
+        for n in 0..=130 {
+            let now = t0 + Duration::from_secs(n);
+            let v = timer::icon_value(&state.timer, now);
+            if v != last {
+                expected += 1;
+                last = v;
+            }
+            let before = state.slots[Metric::Timer as usize].icon.handle();
+            finished += u32::from(state.timer_to(now, |_, _, _| {
+                applies += 1;
+                Ok(())
+            }));
+            if state.slots[Metric::Timer as usize].icon.handle() != before {
+                redraws += 1;
+            }
+        }
+        assert_eq!(redraws, expected);
+        assert_eq!(redraws, 62); // 2, then 60 ... 1, then 0
+        assert_eq!(applies, 121); // the tip changes every second until the end
+        assert_eq!(finished, 1);
+    }
+
+    #[test]
+    fn fr_5_ac5_notification_once() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let t0 = Instant::now();
+        state.timer_command(MenuCommand::Countdown(0), t0);
+        let mut notified = 0;
+        for n in [300, 301, 400] {
+            if state.timer_to(t0 + Duration::from_secs(n), |_, _, _| Ok(())) {
+                notified += 1;
+                assert_eq!(state.finished_body(), "Таймер на 5 мин завершён");
+            }
+        }
+        assert_eq!(notified, 1);
+    }
+
+    #[test]
+    fn fr_5_ac2_finished_reported_when_apply_fails() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let t0 = Instant::now();
+        // Zero length: the icon text stays «0», only the tip changes, so the apply error is returned.
+        state.timer = Timer::new(Mode::Countdown(Duration::ZERO));
+        state.timer.toggle(t0);
+        let fail =
+            |_: u32, _: &OwnedIcon, _: &str| Err(Error::Windows(windows::core::Error::empty()));
+        assert!(state.timer_to(t0, fail));
+        assert!(!state.timer_to(t0 + Duration::from_secs(1), fail));
+    }
+
+    #[test]
+    fn fr_5_ac4_select_on_timer_icon_maps_to_toggle() {
+        let lp = |event: u32, id: u32| LPARAM(((id << 16) | event) as isize);
+        let timer = Metric::Timer.id();
+        for ev in [NIN_SELECT, NIN_KEYSELECT] {
+            assert_eq!(
+                classify(WM_TRAY, WPARAM(0), lp(ev, timer), 0xC123),
+                Some(Event::TimerToggle)
+            );
+            for m in [Metric::Cpu, Metric::Ram] {
+                assert_eq!(classify(WM_TRAY, WPARAM(0), lp(ev, m.id()), 0xC123), None);
+            }
+        }
+        assert_eq!(
+            classify(WM_TRAY, WPARAM(0), lp(WM_CONTEXTMENU, timer), 0xC123),
+            Some(Event::ShowMenu { x: 0, y: 0 })
+        );
+    }
+
+    #[test]
+    fn fr_5_ac4_toggle_shows_at_once() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(5);
+        state.toggle_timer(t0);
+        state.timer_to(t1, |_, _, _| Ok(()));
+        let tip = |s: &State| s.slots[Metric::Timer as usize].tip.clone();
+        let running = tip(&state);
+        // Pause and show at the same instant: the tip changes now, with one apply, not on the next tick.
+        state.toggle_timer(t1);
+        let mut applies = 0;
+        state.timer_to(t1, |_, _, _| {
+            applies += 1;
+            Ok(())
+        });
+        assert_eq!(applies, 1);
+        assert_ne!(tip(&state), running);
+    }
+
+    fn st(percent: u8, connected: bool, charging: bool) -> Update {
+        Update::State(mouse::MouseState {
+            connected,
+            percent,
+            charging,
+        })
+    }
+
+    #[test]
+    fn fr_7_ac6_absent_keeps_icon_hidden() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        assert!(!state.mouse_to(Update::Absent, |_, _, _| panic!("apply")));
+        assert!(!state.slots[Metric::Mouse as usize].visible);
+        let other = Style {
+            color: state.style.color ^ 0xFF_FFFF,
+            ..state.style
+        };
+        let mut calls = 0;
+        state
+            .restyle_to(other, |id, _, _| {
+                assert_ne!(id, Metric::Mouse.id());
+                calls += 1;
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn fr_7_ac6_first_state_shows_icon() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let no_apply = |_: u32, _: &OwnedIcon, _: &str| -> Result<(), Error> { panic!("apply") };
+        assert!(!state.mouse_to(Update::Absent, no_apply));
+        assert!(state.mouse_to(st(40, true, false), no_apply));
+        let slot = &state.slots[Metric::Mouse as usize];
+        assert!(slot.visible);
+        assert_eq!(slot.text, "40");
+        assert_eq!(slot.tip, "Мышь: 40%");
+        assert!(!state.mouse_to(st(40, true, false), no_apply));
+    }
+
+    #[test]
+    fn fr_7_ac6_dock_turns_green_and_back() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        state.mouse_to(st(40, true, false), |_, _, _| Ok(()));
+        let mut applies = 0;
+        let mut redraws = 0;
+        for (charging, tip) in [(true, "Мышь: 40%, заряжается"), (false, "Мышь: 40%")]
+        {
+            let before = state.slots[Metric::Mouse as usize].icon.handle();
+            assert!(!state.mouse_to(st(40, true, charging), |_, _, _| {
+                applies += 1;
+                Ok(())
+            }));
+            let slot = &state.slots[Metric::Mouse as usize];
+            redraws += u32::from(slot.icon.handle() != before);
+            assert_eq!((slot.text.as_str(), slot.charging), ("40", charging));
+            assert_eq!(slot.tip, tip);
+        }
+        assert_eq!((redraws, applies), (2, 2));
+    }
+
+    #[test]
+    fn fr_7_ac6_asleep_and_lost_show_dash() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        state.mouse_to(st(40, true, false), |_, _, _| Ok(()));
+        // asleep on the dock: charging byte 1, still a plain dash
+        state.mouse_to(st(40, false, true), |_, _, _| Ok(()));
+        let slot = &state.slots[Metric::Mouse as usize];
+        assert_eq!(
+            (slot.text.as_str(), slot.charging),
+            (render::NO_VALUE, false)
+        );
+        assert_eq!(slot.tip, "Мышь: спит");
+        assert!(!state.mouse_to(Update::Lost, |_, _, _| Ok(())));
+        let slot = &state.slots[Metric::Mouse as usize];
+        assert_eq!(slot.text, render::NO_VALUE);
+        assert_eq!(slot.tip, "Мышь: –");
+        assert!(slot.visible);
+    }
+
+    #[test]
+    fn fr_7_lost_shows_hidden_slot_as_dash() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        assert!(state.mouse_to(Update::Lost, |_, _, _| Ok(())));
+        assert!(state.slots[Metric::Mouse as usize].visible);
+    }
+
+    #[test]
+    fn fr_7_classify_mouse_message() {
+        let w = mouse::encode(st(40, true, false));
+        assert_eq!(
+            classify(WM_APP_MOUSE, WPARAM(w), LPARAM(0), 0xC123),
+            Some(Event::Mouse(st(40, true, false)))
+        );
+        assert_eq!(
+            classify(WM_APP_MOUSE, WPARAM(usize::MAX), LPARAM(0), 0xC123),
+            None
+        );
+        assert_ne!(WM_APP_MOUSE, WM_TRAY);
+    }
+
+    #[test]
+    fn fr_1_2_unrelated_message_is_ignored() {
+        assert_eq!(classify(WM_PAINT, WPARAM(0), LPARAM(0), 0xC123), None);
+        assert_eq!(classify(0, WPARAM(0), LPARAM(0), 0), None);
+    }
+}

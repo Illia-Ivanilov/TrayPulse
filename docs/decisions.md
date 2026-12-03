@@ -3,6 +3,61 @@
 One line each: date – decision – reason.
 
 2026-11-24 – UI language is Russian only, texts in a resource file – the plan is Russian, multiple languages are after MVP.
-2026-11-24 – GPU vendor for MVP is NVIDIA (`nvml-wrapper`); AMD is after MVP – the author's GPU is NVIDIA.
+2026-11-24 – SUPERSEDED (D3DKMT, 2026-11-26) GPU vendor for MVP is NVIDIA (`nvml-wrapper`); AMD is after MVP – the author's GPU is NVIDIA.
 2026-11-24 – `docs/SPEC.md` is in English, UI strings quoted in Russian – project rule: docs in English; the original Russian plan stays in git history.
 2026-11-24 – Stages are numbered 1–9 as in the plan; stage 1 is manual, `/run-stage` starts at 2 – keeps task IDs `S2-T1` aligned with the plan.
+2026-11-24 – Crate, exe, `%APPDATA%`/`%LOCALAPPDATA%` folders, mutex and registry value are named `traypulse` (was `taskmon`) – matches the repository; renamed before any code depended on it.
+2026-11-24 – Russian UI texts are `const` strings in `src/text.rs` (Q1 option a) – no rc compiler step, compile-time checked.
+2026-11-24 – A failed `tray::add` at start is logged, not fatal – `TaskbarCreated` re-adds the icons; a start without an icon is better than no process.
+2026-11-24 – `NO_VALUE` («–») stays in `src/render.rs`, not `text.rs` – `render.rs` is compiled alone into `examples/dump_icons.rs` via `#[path]` and cannot import `crate::text`; a re-export in `text.rs` would be an unused import until stage 4.
+2026-11-24 – `render::center_rows` centres the lit rows vertically after drawing (added in S3-T3 together with the AND-mask fix) – `DrawTextW` centres the line box, so digits and «–» sat off-centre.
+2026-11-24 – Every `WM_SETTINGCHANGE` / `WM_DISPLAYCHANGE` re-reads icon size and colour and redraws only if they changed (Q1 option a) – no unsafe `lparam` string compare for `ImmersiveColorSet`, one cheap registry read.
+2026-11-24 – Icon size uses `GetDpiForSystem` per spec (fixed at sign-in); a scale change may need sign-out to take effect.
+2026-11-24 – `OwnedIcon::stock()` removed – the runtime icon is always drawn.
+2026-11-24 – «100» rendering: keep the current condensed «100» for now, final choice (condensed «100» or clamp to «99») deferred to stage 4 – at 24/32 px it reads well, at 16 px glyphs are 5 px wide, zeros have a grey middle and the «1» hugs the left edge; judge with live values at 100% scale (16 px).
+2026-11-24 – Window procedure takes `State` out of the `thread_local` (`with_state`) instead of holding a `RefCell` borrow across `Shell_NotifyIconW`: a re-entrant message during the Shell call finds no state and is ignored, no borrow panic.
+2026-11-25 – RAM tooltip uses GB = 2^30 bytes (matches Task Manager) with a decimal comma, e.g. «6,3 из 15,9 ГБ».
+2026-11-25 – Tooltip labels are «CPU» and «RAM», the same words as the menu items (Q3).
+2026-11-25 – `NIF_SHOWTIP` is set in `NIM_MODIFY` as well as `NIM_ADD`: learn.microsoft.com NOTIFYICONDATAW does not say the flag carries over from `NIM_ADD`, so the standard tooltip is requested on every call.
+2026-11-25 – The last visible icon cannot be hidden from the menu (Q1 option a) – otherwise no icon, no menu, no way to exit; revisit at stage 5.
+2026-11-25 – Poll interval is `const POLL_INTERVAL_MS = 1000` in `app.rs` until config at stage 8 (Q4 option a) – FR-8 scope, same as the stage 3 drawing constants. Done by FR-8 (S8-T3): now `config.poll_interval_ms`.
+2026-11-25 – «100» stays condensed on the icon, `format_value` is not clamped to «99» – the user judged live values in the tray at 100% scale and accepted it; closes the stage 3 deferral.
+2026-11-25 – Single digits are drawn larger than two-digit values (`HEIGHT_EIGHTHS_1` vs `HEIGHT_EIGHTHS_N`) – by design, two glyphs need the width; the user saw the difference in the live tray and accepted it.
+2026-11-25 – The old `%LOCALAPPDATA%\taskmon` folder and the `Local\taskmon-single-instance` mutex are abandoned by the rename – nothing migrates; delete the old log folder by hand.
+2026-11-25 – The timer icon is always visible with no menu checkbox, so CPU and RAM can both be hidden (the «last visible icon» rule from stage 4 is unchanged); the menu stays reachable through the timer icon (stage 5, Q2).
+2026-11-25 – Timer defaults (stage 5, Q1): (a) starts as a stopped stopwatch showing «0»; (b) stopwatch icon shows seconds in the first minute, then whole minutes, capped at 999; (c) tooltip «Секундомер: 1:05» / «Таймер: 24:59» with « (пауза)» suffix when paused; (d) a click on a finished countdown restarts it from the full duration.
+2026-11-25 – Timer menu lengths are `const TIMER_MINUTES = [5, 10, 15, 25, 45, 60]` in `app.rs` until config at stage 8 (FR-5 Q3 option a) – FR-8 scope, same as `POLL_INTERVAL_MS`. Done by FR-8 (S8-T3): now `config.timer_minutes`.
+2026-11-25 – Choosing a timer menu item («Секундомер», «Таймер N мин») starts it at once; «Сброс» stops it and shows the start value (stage 5, Q1 e).
+2026-11-25 – Timer texts (stage 5, Q3): menu «Секундомер», «Таймер N мин», «Сброс»; balloon title «Таймер», body «Таймер на N мин завершён».
+2026-11-25 – The countdown end is noticed by a one-shot `SetTimer` (id 2) set for the exact remaining time, not only by the 1 s poll; stale fires are harmless (stage 5, Q4 b).
+2026-11-26 – SUPERSEDED (D3DKMT, 2026-11-26) GPU (stage 6, Q1): NVML through the `nvml-wrapper` crate, as in the spec.
+2026-11-26 – SUPERSEDED (D3DKMT, 2026-11-26) GPU (stage 6, Q3): `nvml.dll` is loaded only by full path (System32 via `GetSystemDirectoryW`, then `%ProgramFiles%\NVIDIA Corporation\NVSMI`) with `Nvml::builder().lib_path`, never the bare name; `main` calls `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`.
+2026-11-26 – GPU (stage 6, Q2): no «GPU» menu checkbox; the icon is visible whenever the GPU source works.
+2026-11-26 – GPU (stage 6, Q4): tooltip «GPU: N °C» / «GPU: –».
+2026-11-26 – GPU read every 2 s (`GPU_INTERVAL`), first re-init right after the first failed read, then at most once per 60 s (`GPU_RETRY`), reads continue in between; any read error shows «–» and is logged only when a failure streak starts; both are `const` in `src/sources/gpu.rs` until config at stage 8 – FR-6 AC2/AC3, Q5.
+2026-11-26 – GPU (stage 6) replaces NVML with D3DKMT adapter perf data (`D3DKMTEnumAdapters2` + `D3DKMTQueryAdapterInfo(KMTQAITYPE_ADAPTERPERFDATA)`, `windows` feature `Wdk_Graphics_Direct3D`): `nvml.dll` cost ~19 MB Private Bytes (21 MB vs limit 10 MB). `nvml-wrapper`, `Error::Nvml` and `SetDefaultDllDirectories` are removed; user approved.
+2026-11-26 – D3DKMT: init enumerates once, keeps the first adapter with temperature > 0 (may be the iGPU on a dual-GPU laptop; selection at stage 10) and closes the rest; `Temperature` is tenths of °C, rounded to nearest whole °C; read error or 0 closes the adapter; no adapter at start means no retries (re-init pacing only for a source that worked before). `Error::Gpu(&'static str)` covers non-status failures.
+2026-11-26 – GPU (stage 6): Windows Sandbox check of FR-6 AC1/AC5 skipped by the user; to be done with the FR-9 AC4 Sandbox run. One-hour measurement of the D3DKMT build: Private Bytes 2.2 MB, CPU 0, GDI 23, handles stable at 189.
+2026-11-26 – Stage 7 changes from Bluetooth LE to the battery of the Hellyberry HM47 Pro mouse through its 2.4 GHz dongle: the user's main connection is the dongle (the keyboard is wired). Bluetooth LE moves after MVP to stage 10 (FR-10, the former FR-7 kept unchanged in the spec).
+2026-11-26 – The dongle is read through the Win32 HID API of the `windows` crate, no `hidapi`; only GET feature 0x05 and reading input report 4, nothing is written to the device (no `HidD_SetFeature`, `HidD_SetOutputReport`, `WriteFile`).
+2026-11-26 – Mouse (stage 7): `MOUSE_INTERVAL = 60 s` (GET 0x05 poll and dongle re-search) is a `const` in `src/sources/mouse.rs` until config at stage 8.
+2026-11-26 – Mouse (stage 7, Q4): no dongle at start posts `Absent` once (icon hidden, one INFO line); the thread keeps searching every `MOUSE_INTERVAL` because the dongle is removable. Read errors post `Lost` and log once per failure streak (a streak ends with the next parsed report).
+2026-11-26 – Mouse (stage 7, Q5): pacing by the `WaitForMultipleObjects` timeout; GET 0x05 goes out on wait timeout, 60 s after the last report 4, not on a wall-clock grid.
+2026-11-26 – Icon colours (Q1, S7-T5) are 0xRRGGBB for the ARGB DIB, not `COLORREF`; the earlier `COLORREF` wording is superseded (a `COLORREF` would swap R and B).
+2026-11-26 – Mouse (stage 7): `Lost` while the icon is still hidden shows it as «–» (tooltip «Мышь: –»), because the dongle was opened, so it exists; only `Absent` keeps the icon hidden. After `Absent` a failure right after a successful reopen stays quiet (no `Lost`, no log) by design.
+2026-11-26 – Config (stage 8, Q0): `serde`, `toml`, `windows-registry` approved; stop and ask if Private Bytes rise by 0.5 MB or more.
+2026-11-26 – Config (stage 8, Q1): menu checkboxes only for CPU and RAM; GPU, mouse, timer have none (SPEC §3 updated); S8-T6 dropped.
+2026-11-26 – Config (stage 8, Q2): `gpu_interval_s` (2, 1-60) and `mouse_interval_s` (60, 10-600) live in config.toml; out of range is clamped with one WARN line; colours and `GPU_RETRY` stay in code.
+2026-11-26 – Autostart (stage 8, Q4/Q5): enabled = HKCU Run value, unquoted, equals the current exe path case-insensitively; menu text «Автозапуск».
+2026-11-26 – Config (stage 8): clamp bounds are consts in `config.rs`: poll 500-10000 ms, gpu 1-60 s, mouse 10-600 s, timers 1-999 min, at most 10, empty list -> defaults; wrong-typed value = corrupt file; unknown keys ignored.
+2026-11-26 – Config (stage 8): clamping logs one generic WARN line (not per key); if the corrupt file cannot be renamed to `.bad` it stays in place and the next save overwrites it.
+2026-11-26 – S8-T3 measurement (release, 15 s after start, no config file): exe 315 392 B on develop -> 513 536 B with config/serde/toml wired (+198 KB); Private Bytes 1.98-2.02 MB -> 1.94-2.00 MB (no change) – NFR-1 ok, one-minute and one-hour numbers follow in S8-T8.
+2026-11-26 – Config (stage 8): the effective GPU read interval is never shorter than `poll_interval_ms`, because `Gpu::poll` is called only from the poll tick; `gpu_interval_s` below the poll interval reads on every tick. The mouse thread has its own wait and is not tied to it.
+2026-11-26 – S8-T5 re-measurement (release, 60 s after start, no config file, scratch APPDATA): Private Bytes 1.82 MB on develop (`serde`/`toml` already in Cargo.toml but unused; exe 315 392 B) and 1.82 MB on feat/fr-8-settings (exe 534 016 B) – no change, NFR-1 ok; one-hour number follows in S8-T8.
+2026-11-26 – Autostart (stage 8): lives in its own module `src/autostart.rs` because `config.rs` passed ~400 lines.
+2026-11-26 – Autostart (stage 8, Q4): the exe path comparison uses `to_lowercase()` on both sides (Unicode, so a Cyrillic path matches), not `eq_ignore_ascii_case`; a non-UTF-8 exe path is an error, not a lossy value.
+2026-11-26 – S9-T1: placeholder `assets/app.ico` (white "TP" on blue, PNG entries 16/20/24/32/48/256) is generated once by `examples/make_ico.rs` and committed; the build never regenerates it, the user replaces it with a logo.
+2026-11-26 – S9-T2: exe icon, version resource (`FileDescription` = `TrayPulse`) and manifest go through the single build-dependency `winresource` (`default-features = false`); `embed-manifest` removed. The manifest is inline in `build.rs` with the same content embed-manifest generated (checked with `mt.exe -validate_manifest` on the release exe).
+2026-11-26 – S9-T3: release notes use `gh release create --generate-notes` (no hand-written notes file); `contents: write` only in release.yml, ci.yml pinned to `contents: read`.
+2026-11-26 – S9-T2: PerMonitorV2 verified at runtime (`GetProcessDpiAwareness` returned 2 on the release exe).
+2026-11-26 – S9-T2: winresource writes a leading space before the XML declaration in the manifest; Windows accepts it (known, left as is).
