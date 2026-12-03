@@ -17,3 +17,29 @@ What is blocked: nothing before stage 3; decide there and record it in `docs/dec
 Status of the «100» question (2026-11-24): DEFERRED to stage 4, not closed. Dumps: at 24 and 32 px «100» reads well; at 16 px three glyphs are 5 px wide each, the zeros have a grey middle and the «1» is pressed to the left edge. Decision criterion: readability at 100% scale (16 px) with live values in the tray; if unreadable, clamp to «99» (`format_value` and the AC1 test change together).
 
 Status of the «100» question (2026-11-25): RESOLVED at stage 4. The user checked live values at 100% scale: «100» stays as is, `format_value` is unchanged. Recorded in `docs/decisions.md`.
+
+---
+
+Q-PF1 – `examples/make_ico.rs` draws letters «TP» (pixel font)
+Problem: it calls `render::pixels("TP", ...)`; the pixel font has only digits and «–», and no GDI text path may stay. `assets/app.ico` is already committed and the build never regenerates it.
+Options:
+- (a) Delete `make_ico.rs` (the ico stays as is). Pro: nothing to maintain. Con: the ico is no longer reproducible.
+- (b) Keep it with its own tiny letter bitmaps for T and P inside the example. Pro: reproducible. Con: ~30 lines of example-only code.
+- (c) Add T and P to `font.rs`. Con: breaks "digits and dash only".
+Recommendation: (a).
+What is blocked: S3B-T3 only.
+
+Q-PF2 – SPEC edit
+Problem: FR-2 AC2 (`font_height`), AC4 (sizes 16/24/32) and AC6 (GDI `ANTIALIASED_QUALITY`, alpha from brightness) describe the old design. This is a change of a requirement.
+Recommendation: in S3B-T3 rewrite AC2 to "`layout` fits «0»…«199» and «–» into every size", AC4 to the sizes 16/20/24/28/32 plus the font sheet, AC6 to "pixel font, alpha 0 or 255, no GDI font; DIB and `CreateIconIndirect` stay". The «100» decision in `decisions.md` gets a follow-up line (narrow `1`, no condensing).
+What is blocked: nothing before S3B-T3.
+
+Q-PF3 – Sizes outside the table
+Problem: the task says "largest set ≤ size × 2, centred"; a set ≤ size × 2 can be wider than the icon.
+Recommendation: read it as "largest set ≤ size, centred" (e.g. 36 → 32 set, 44 → 40 = 20 × 2 if a multiple exists, else 32). Sizes below 16 stay an error, as `pixels("1", 0, ..)` is today.
+What is blocked: S3B-T1 layout selection.
+
+Q-PF4 – Value that does not fit
+Problem: a 3-char string not starting with «1» (e.g. GPU 200 °C, or any bug) is wider than the canvas with wide glyphs.
+Recommendation: `debug_assert!` in debug; in release draw it anyway and clip at the canvas edge, never panic.
+What is blocked: nothing; a default is fine.
