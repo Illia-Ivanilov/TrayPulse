@@ -62,3 +62,5 @@ Options (pros/cons):
 - 5: (a) no hysteresis, colour follows each sample; an icon is redrawn only when text or colour changes. Pro: simple, nothing to tune. (b) 2-point hysteresis. Con: one more tunable.
 Recommendation: 1a, config keys `cpu_warn`/`cpu_crit`, `gpu_warn`/`gpu_crit`, `mouse_low` with those defaults and clamping; colours as constants; 3 charging wins; 4a; 5a. Add SPEC FR-11 "Status colours" (threshold function pure and tested, colour pairs, config keys in §5, manual check on both themes) as a separate branch `feat/fr-11-status-colors`, plan in `docs/tasks/s11-fr-11.md`, after you approve.
 What is blocked: SPEC edit, the plan and all code.
+
+Status of Q-SC (2026-12-03): RESOLVED, the user accepted all recommendations (1a, config keys, charging wins, no timer accent, no hysteresis). SPEC FR-11 and `docs/tasks/s14-fr-11.md` written.
