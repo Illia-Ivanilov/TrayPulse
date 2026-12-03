@@ -61,3 +61,8 @@ One line each: date – decision – reason.
 2026-11-26 – S9-T3: release notes use `gh release create --generate-notes` (no hand-written notes file); `contents: write` only in release.yml, ci.yml pinned to `contents: read`.
 2026-11-26 – S9-T2: PerMonitorV2 verified at runtime (`GetProcessDpiAwareness` returned 2 on the release exe).
 2026-11-26 – S9-T2: winresource writes a leading space before the XML declaration in the manifest; Windows accepts it (known, left as is).
+2026-12-03 – Stage 3b: tray digits use a pixel font (`src/font.rs`, no anti-aliasing) instead of the GDI font; sets for 16, 20, 24, 28, 32 px, other sizes scale a set by a whole number (largest `set × k`, ties k = 1). No new crates.
+2026-12-03 – Stage 3b: the 16 px set is the 2 px stroke variant, 5×12 digits (17 % of the height), chosen by the user after a live comparison with the 1 px variant and a system font; narrow «1» is 3 px wide, «100» and «199» are 15 px wide. The 1 px variant is deleted.
+2026-12-03 – Stage 3b: one- and two-character strings in the 16 px set use a 2 px gap between digits («42» is 12 px wide), three-character strings 1 px; other sets use one gap.
+2026-12-03 – Stage 3b: strokes are 10–20 % of the digit height; 16 px (1 px variant dropped) and 28 px (11 %) were accepted by the user as they are.
+2026-12-03 – Stage 3b: `examples/make_ico.rs` is deleted (it drew letters); `assets/app.ico` stays until there is a logo. The temporary `--font-compare` flag is removed. The «100» decision of stage 4 stays («100» is shown whole), now through the narrow «1» instead of condensing.
