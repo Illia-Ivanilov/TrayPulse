@@ -4,6 +4,8 @@ mod app;
 mod autostart;
 mod config;
 mod error;
+#[allow(dead_code)] // wired into render.rs after the user approves the glyphs
+mod font;
 mod log;
 mod render;
 mod sources;

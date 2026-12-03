@@ -43,3 +43,5 @@ Q-PF4 – Value that does not fit
 Problem: a 3-char string not starting with «1» (e.g. GPU 200 °C, or any bug) is wider than the canvas with wide glyphs.
 Recommendation: `debug_assert!` in debug; in release draw it anyway and clip at the canvas edge, never panic.
 What is blocked: nothing; a default is fine.
+
+Resolved for the pixel font (2026-12-03, by the user): Q-PF1 `make_ico.rs` is deleted, `assets/app.ico` stays until a logo exists. Q-PF2 FR-2 AC2/AC4/AC6 are rewritten (pixel font, no anti-aliasing, sets 16/20/24/28/32, «100» and «199» fit). Q-PF3 size choice: among all `set × k` (k ≥ 1, ≤ icon size) the largest, on a tie k = 1, centred; 36 → 32, 40 → 20×2, 48 → 24×2, 64 → 32×2; < 16 is an error. Q-PF4 a value that does not fit shows «–» on the icon, the real value stays in the tooltip; `debug_assert!` in debug, no panic in release. The code and SPEC edits for Q-PF1/2 land in S3B-T3.
