@@ -208,13 +208,13 @@ Security: no network, no secrets, no elevation (`asInvoker`). DPI awareness PerM
 
 **MVP is done when**
 
-- [ ] Private Bytes ≤ 10 MB after an hour, CPU at idle < 0.5%
-- [ ] After `taskkill /f /im explorer.exe` and starting Explorer, icons return by themselves
-- [ ] Digits readable at 100%, 150%, 200%, light and dark theme
-- [ ] Mouse battery updates and matches `battery.py`; on the dock the digits are green; when the mouse sleeps or the dongle is unplugged the icon shows «–» and does not crash
-- [ ] If no adapter reports a temperature, the GPU icon is simply hidden
-- [ ] Works on clean Windows 10 and Windows 11 without admin rights
-- [ ] A week of use without crashes or memory growth
+- [x] Private Bytes ≤ 10 MB after an hour, CPU at idle < 0.5%
+- [x] After `taskkill /f /im explorer.exe` and starting Explorer, icons return by themselves
+- [x] Digits readable at 100%, 150%, 200%, light and dark theme
+- [x] Mouse battery updates and matches `battery.py`; on the dock the digits are green; when the mouse sleeps or the dongle is unplugged the icon shows «–» and does not crash
+- [x] If no adapter reports a temperature, the GPU icon is simply hidden
+- [x] Works on clean Windows 11 without admin rights (Windows 10 not verified, see `docs/decisions.md`)
+- [x] A week of use without crashes or memory growth
 
 ## 9. Stages
 

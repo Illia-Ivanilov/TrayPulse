@@ -66,3 +66,4 @@ One line each: date – decision – reason.
 2026-12-03 – Stage 3b: one- and two-character strings in the 16 px set use a 2 px gap between digits («42» is 12 px wide), three-character strings 1 px; other sets use one gap.
 2026-12-03 – Stage 3b: strokes are 10–20 % of the digit height; 16 px (1 px variant dropped) and 28 px (11 %) were accepted by the user as they are.
 2026-12-03 – Stage 3b: `examples/make_ico.rs` is deleted (it drew letters); `assets/app.ico` stays until there is a logo. The temporary `--font-compare` flag is removed. The «100» decision of stage 4 stays («100» is shown whole), now through the narrow «1» instead of condensing.
+2026-12-03 – Q3 closed: only Windows 11 is verified for 0.1; Windows 10 stays unverified (recorded in README limits). Q4 closed: variant (a), one week of use on the release exe passed, `v0.1.0` tagged on `main`. All 'MVP is done when' items ticked.
