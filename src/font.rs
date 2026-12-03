@@ -13,8 +13,10 @@ pub const MIN_SIZE: u32 = 16;
 pub struct Set {
     /// Icon size the pictures were drawn for.
     pub size: u32,
-    /// Pixels between glyphs.
+    /// Pixels between glyphs of a string of three or more characters.
     gap: u32,
+    /// Same for one or two characters, which have room to breathe.
+    gap_short: u32,
     /// Alternative under review (not used by `layout`); deleted once the user picks a variant.
     pub alt: bool,
     digits: [&'static [&'static str]; 10],
@@ -115,7 +117,12 @@ pub fn layout_in(si: usize, k: u32, text: &str, size: u32) -> Option<Glyphs> {
         .iter()
         .map(|&i| glyphs.get(i))
         .collect::<Option<Vec<_>>>()?;
-    let width = (list.iter().map(|g| g.w).sum::<u32>() + set.gap * (list.len() as u32 - 1)) * k;
+    let gap = if list.len() <= 2 {
+        set.gap_short
+    } else {
+        set.gap
+    };
+    let width = (list.iter().map(|g| g.w).sum::<u32>() + gap * (list.len() as u32 - 1)) * k;
     let rows = list.iter().map(|g| g.h).max()?;
     let (left, top) = (
         size.checked_sub(width)? / 2,
@@ -130,7 +137,7 @@ pub fn layout_in(si: usize, k: u32, text: &str, size: u32) -> Option<Glyphs> {
                 pixels.push((left + (x + px) * k + dx, top + (oy + py) * k + dy));
             }
         }
-        x += g.w + set.gap;
+        x += g.w + gap;
     }
     Some(Glyphs { size, pixels })
 }
@@ -152,7 +159,7 @@ pub fn layout(text: &str, size: u32) -> Glyphs {
 }
 // S16A: 5x10, stroke 1, narrow 1 is 3 wide, gap 1
 #[rustfmt::skip]
-static S16A: Set = Set { size: 16, gap: 1, alt: false,
+static S16A: Set = Set { size: 16, gap: 1, gap_short: 1, alt: false,
     digits: [
         &[".###.", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
         &["..#..", ".##..", "#.#..", "..#..", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."],
@@ -171,7 +178,7 @@ static S16A: Set = Set { size: 16, gap: 1, alt: false,
 
 // S16B: 5x12, stroke 2, narrow 1 is 3 wide, gap 1
 #[rustfmt::skip]
-static S16B: Set = Set { size: 16, gap: 1, alt: true,
+static S16B: Set = Set { size: 16, gap: 1, gap_short: 2, alt: true,
     digits: [
         &[".###.", "#####", "##.##", "##.##", "##.##", "##.##", "##.##", "##.##", "##.##", "##.##", "#####", ".###."],
         &[".##..", "###..", "###..", ".##..", ".##..", ".##..", ".##..", ".##..", ".##..", ".##..", "#####", "#####"],
@@ -190,7 +197,7 @@ static S16B: Set = Set { size: 16, gap: 1, alt: true,
 
 // S20: 6x13, stroke 2, narrow 1 is 4 wide, gap 1
 #[rustfmt::skip]
-static S20: Set = Set { size: 20, gap: 1, alt: false,
+static S20: Set = Set { size: 20, gap: 1, gap_short: 1, alt: false,
     digits: [
         &[".####.", "######", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "######", ".####."],
         &["..##..", ".###..", "####..", "####..", "..##..", "..##..", "..##..", "..##..", "..##..", "..##..", "..##..", ".####.", ".####."],
@@ -209,7 +216,7 @@ static S20: Set = Set { size: 20, gap: 1, alt: false,
 
 // S24: 7x15, stroke 2, narrow 1 is 4 wide, gap 1
 #[rustfmt::skip]
-static S24: Set = Set { size: 24, gap: 1, alt: false,
+static S24: Set = Set { size: 24, gap: 1, gap_short: 1, alt: false,
     digits: [
         &[".#####.", "#######", "##...##", "##...##", "##...##", "##...##", "##...##", "##...##", "##...##", "##...##", "##...##", "##...##", "##...##", "#######", ".#####."],
         &["..##...", ".###...", "####...", "####...", "..##...", "..##...", "..##...", "..##...", "..##...", "..##...", "..##...", "..##...", "..##...", ".#####.", ".#####."],
@@ -228,7 +235,7 @@ static S24: Set = Set { size: 24, gap: 1, alt: false,
 
 // S28: 8x18, stroke 2, narrow 1 is 5 wide, gap 2
 #[rustfmt::skip]
-static S28: Set = Set { size: 28, gap: 2, alt: false,
+static S28: Set = Set { size: 28, gap: 2, gap_short: 2, alt: false,
     digits: [
         &[".######.", "########", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "########", ".######."],
         &["...##...", "..###...", ".####...", "#####...", "##.##...", "...##...", "...##...", "...##...", "...##...", "...##...", "...##...", "...##...", "...##...", "...##...", "...##...", "...##...", ".######.", ".######."],
@@ -247,7 +254,7 @@ static S28: Set = Set { size: 28, gap: 2, alt: false,
 
 // S32: 9x20, stroke 3, narrow 1 is 5 wide, gap 2
 #[rustfmt::skip]
-static S32: Set = Set { size: 32, gap: 2, alt: false,
+static S32: Set = Set { size: 32, gap: 2, gap_short: 2, alt: false,
     digits: [
         &["..#####..", ".#######.", "#########", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "#########", ".#######.", "..#####.."],
         &["...###...", "..####...", ".#####...", "######...", "######...", "######...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", ".#######.", ".#######.", ".#######."],
@@ -369,6 +376,17 @@ mod tests {
                 assert_eq!(x1 - x0 + 1, w, "{t} at {size}");
             }
         }
+    }
+
+    #[test]
+    fn short_strings_get_the_wider_gap_in_the_2px_set() {
+        let width = |t, si| {
+            let g = layout_in(si, 1, t, 16).expect("fits");
+            let xs: Vec<u32> = g.pixels.iter().map(|p| p.0).collect();
+            xs.iter().max().unwrap_or(&0) - xs.iter().min().unwrap_or(&0) + 1
+        };
+        assert_eq!((width("42", 1), width("100", 1)), (12, 15));
+        assert_eq!((width("42", 0), width("100", 0)), (11, 15)); // 1 px set unchanged
     }
 
     #[test]
