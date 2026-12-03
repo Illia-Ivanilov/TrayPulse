@@ -17,8 +17,6 @@ pub struct Set {
     gap: u32,
     /// Same for one or two characters, which have room to breathe.
     gap_short: u32,
-    /// Alternative under review (not used by `layout`); deleted once the user picks a variant.
-    pub alt: bool,
     digits: [&'static [&'static str]; 10],
     /// Narrow `1`, the first glyph of a three-character string («100»…«199»).
     narrow_one: &'static [&'static str],
@@ -41,8 +39,8 @@ pub struct Glyphs {
 const NARROW_ID: usize = 10;
 const DASH_ID: usize = 11;
 
-/// All sets, smallest first; the entry with `alt` is the second 16 px stroke variant.
-pub static SETS: [&Set; 6] = [&S16A, &S16B, &S20, &S24, &S28, &S32];
+/// All sets, smallest first.
+pub static SETS: [&Set; 5] = [&S16, &S20, &S24, &S28, &S32];
 
 fn parse(rows: &[&str]) -> Glyph {
     let w = rows.first().map_or(0, |r| r.len()) as u32;
@@ -85,17 +83,11 @@ fn glyph_id(c: char) -> Option<usize> {
     }
 }
 
-/// Stroke thickness of set `SETS[si]` (the dash is one stroke tall).
-pub fn stroke(si: usize) -> u32 {
-    SETS.get(si).map_or(0, |s| s.dash.len() as u32)
-}
-
 /// Picks the set for an icon size: among all `set.size * k` (k ≥ 1, ≤ icon size) the largest;
 /// on a tie the smaller k. `None` below `MIN_SIZE`. Returns (index into `SETS`, k).
 pub fn pick(size: u32) -> Option<(usize, u32)> {
     SETS.iter()
         .enumerate()
-        .filter(|(_, s)| !s.alt)
         .flat_map(|(i, s)| (1..=size / s.size).map(move |k| (i, k, s.size * k)))
         .max_by_key(|&(_, k, e)| (e, std::cmp::Reverse(k)))
         .map(|(i, k, _)| (i, k))
@@ -157,28 +149,9 @@ pub fn layout(text: &str, size: u32) -> Glyphs {
         layout_in(si, k, "–", size).unwrap_or_else(empty)
     })
 }
-// S16A: 5x10, stroke 1, narrow 1 is 3 wide, gap 1
+// S16: 5x12, stroke 2, narrow 1 is 3 wide, gap 1
 #[rustfmt::skip]
-static S16A: Set = Set { size: 16, gap: 1, gap_short: 1, alt: false,
-    digits: [
-        &[".###.", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
-        &["..#..", ".##..", "#.#..", "..#..", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."],
-        &[".###.", "#...#", "....#", "....#", "...#.", "...#.", "..#..", ".#...", ".#...", "#####"],
-        &[".###.", "#...#", "....#", "....#", "..###", "....#", "....#", "....#", "#...#", ".###."],
-        &["...#.", "..##.", "..##.", ".#.#.", ".#.#.", "#####", "...#.", "...#.", "...#.", "...#."],
-        &["#####", "#....", "#....", "####.", "....#", "....#", "....#", "....#", "#...#", ".###."],
-        &[".###.", "#...#", "#....", "#....", "####.", "#...#", "#...#", "#...#", "#...#", ".###."],
-        &["#####", "....#", "...#.", "...#.", "...#.", "..#..", "..#..", "..#..", ".#...", ".#..."],
-        &[".###.", "#...#", "#...#", "#...#", ".###.", "#...#", "#...#", "#...#", "#...#", ".###."],
-        &[".###.", "#...#", "#...#", "#...#", "#...#", ".####", "....#", "....#", "#...#", ".###."],
-    ],
-    narrow_one: &[".#.", "##.", ".#.", ".#.", ".#.", ".#.", ".#.", ".#.", ".#.", "###"],
-    dash: &["#####"],
-};
-
-// S16B: 5x12, stroke 2, narrow 1 is 3 wide, gap 1
-#[rustfmt::skip]
-static S16B: Set = Set { size: 16, gap: 1, gap_short: 2, alt: true,
+static S16: Set = Set { size: 16, gap: 1, gap_short: 2,
     digits: [
         &[".###.", "#####", "##.##", "##.##", "##.##", "##.##", "##.##", "##.##", "##.##", "##.##", "#####", ".###."],
         &[".##..", "###..", "###..", ".##..", ".##..", ".##..", ".##..", ".##..", ".##..", ".##..", "#####", "#####"],
@@ -197,7 +170,7 @@ static S16B: Set = Set { size: 16, gap: 1, gap_short: 2, alt: true,
 
 // S20: 6x13, stroke 2, narrow 1 is 4 wide, gap 1
 #[rustfmt::skip]
-static S20: Set = Set { size: 20, gap: 1, gap_short: 1, alt: false,
+static S20: Set = Set { size: 20, gap: 1, gap_short: 1,
     digits: [
         &[".####.", "######", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "######", ".####."],
         &["..##..", ".###..", "####..", "####..", "..##..", "..##..", "..##..", "..##..", "..##..", "..##..", "..##..", ".####.", ".####."],
@@ -216,7 +189,7 @@ static S20: Set = Set { size: 20, gap: 1, gap_short: 1, alt: false,
 
 // S24: 7x15, stroke 2, narrow 1 is 4 wide, gap 1
 #[rustfmt::skip]
-static S24: Set = Set { size: 24, gap: 1, gap_short: 1, alt: false,
+static S24: Set = Set { size: 24, gap: 1, gap_short: 1,
     digits: [
         &[".#####.", "#######", "##...##", "##...##", "##...##", "##...##", "##...##", "##...##", "##...##", "##...##", "##...##", "##...##", "##...##", "#######", ".#####."],
         &["..##...", ".###...", "####...", "####...", "..##...", "..##...", "..##...", "..##...", "..##...", "..##...", "..##...", "..##...", "..##...", ".#####.", ".#####."],
@@ -235,7 +208,7 @@ static S24: Set = Set { size: 24, gap: 1, gap_short: 1, alt: false,
 
 // S28: 8x18, stroke 2, narrow 1 is 5 wide, gap 2
 #[rustfmt::skip]
-static S28: Set = Set { size: 28, gap: 2, gap_short: 2, alt: false,
+static S28: Set = Set { size: 28, gap: 2, gap_short: 2,
     digits: [
         &[".######.", "########", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "##....##", "########", ".######."],
         &["...##...", "..###...", ".####...", "#####...", "##.##...", "...##...", "...##...", "...##...", "...##...", "...##...", "...##...", "...##...", "...##...", "...##...", "...##...", "...##...", ".######.", ".######."],
@@ -254,7 +227,7 @@ static S28: Set = Set { size: 28, gap: 2, gap_short: 2, alt: false,
 
 // S32: 9x20, stroke 3, narrow 1 is 5 wide, gap 2
 #[rustfmt::skip]
-static S32: Set = Set { size: 32, gap: 2, gap_short: 2, alt: false,
+static S32: Set = Set { size: 32, gap: 2, gap_short: 2,
     digits: [
         &["..#####..", ".#######.", "#########", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "###...###", "#########", ".#######.", "..#####.."],
         &["...###...", "..####...", ".#####...", "######...", "######...", "######...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", "...###...", ".#######.", ".#######.", ".#######."],
@@ -336,14 +309,7 @@ mod tests {
                 s.narrow_one[0].len(),
             )
         };
-        let want = [
-            (5, 10, 3),
-            (5, 12, 3),
-            (6, 13, 4),
-            (7, 15, 4),
-            (8, 18, 5),
-            (9, 20, 5),
-        ];
+        let want = [(5, 12, 3), (6, 13, 4), (7, 15, 4), (8, 18, 5), (9, 20, 5)];
         for (s, w) in SETS.iter().zip(want) {
             assert_eq!(dims(s), w, "size {}", s.size);
         }
@@ -379,25 +345,24 @@ mod tests {
     }
 
     #[test]
-    fn short_strings_get_the_wider_gap_in_the_2px_set() {
+    fn short_strings_get_the_wider_gap() {
         let width = |t, si| {
             let g = layout_in(si, 1, t, 16).expect("fits");
             let xs: Vec<u32> = g.pixels.iter().map(|p| p.0).collect();
             xs.iter().max().unwrap_or(&0) - xs.iter().min().unwrap_or(&0) + 1
         };
-        assert_eq!((width("42", 1), width("100", 1)), (12, 15));
-        assert_eq!((width("42", 0), width("100", 0)), (11, 15)); // 1 px set unchanged
+        assert_eq!((width("42", 0), width("100", 0)), (12, 15));
     }
 
     #[test]
     fn centring_is_deterministic_at_16() {
-        // `5`: 5x10 glyph on 16 -> left (16-5)/2 = 5, top (16-10)/2 = 3, remainder right/down.
-        assert_eq!(bbox(&layout("5", 16)), (5, 3, 9, 12));
-        // `42`: 11 wide -> left 2; same top as every digit, so values do not jump.
-        assert_eq!(bbox(&layout("42", 16)), (2, 3, 12, 12));
-        assert_eq!(bbox(&layout("100", 16)), (0, 3, 14, 12));
-        // The dash is centred on the same axis: 1 row -> top (16-1)/2 = 7.
-        assert_eq!(bbox(&layout("–", 16)), (5, 7, 9, 7));
+        // `5`: 5x12 glyph on 16 -> left (16-5)/2 = 5, top (16-12)/2 = 2, remainder right/down.
+        assert_eq!(bbox(&layout("5", 16)), (5, 2, 9, 13));
+        // `42`: 5 + 2 + 5 = 12 wide -> left 2; same top as every digit, so values do not jump.
+        assert_eq!(bbox(&layout("42", 16)), (2, 2, 13, 13));
+        assert_eq!(bbox(&layout("100", 16)), (0, 2, 14, 13));
+        // The dash is centred on the same axis: 2 rows -> top (16-2)/2 = 7.
+        assert_eq!(bbox(&layout("–", 16)), (5, 7, 9, 8));
     }
 
     #[test]
@@ -415,7 +380,7 @@ mod tests {
 
     #[test]
     fn scaled_layout_has_only_whole_blocks() {
-        let one = layout_in(2, 1, "8", 20).expect("20");
+        let one = layout_in(1, 1, "8", 20).expect("20");
         let two = layout("8", 40);
         assert_eq!(two.size, 40);
         assert_eq!(two.pixels.len(), one.pixels.len() * 4);

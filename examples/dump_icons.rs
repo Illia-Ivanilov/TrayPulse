@@ -48,11 +48,7 @@ fn font_sheets(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     for (si, set) in font::SETS.iter().enumerate() {
         let size = set.size as usize;
         let k = font::pick(set.size).map_or(1, |p| p.1);
-        let name = match (set.alt, set.size) {
-            (true, _) => "16b".to_string(),
-            (false, 16) => "16a".to_string(),
-            (false, n) => n.to_string(),
-        };
+        let name = set.size.to_string();
         let tile = size + 1;
         let (w, h) = (tile * TILES.len() + 1, tile + 1);
         for (theme, fg, bg) in [("dark", WHITE, BLACK), ("light", BLACK, WHITE)] {
@@ -93,23 +89,27 @@ fn font_compare(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
             .pixels
             .iter()
             .fold((u32::MAX, 0), |(a, b), p| (a.min(p.0), b.max(p.0)));
+        let dash = font::layout_in(si, 1, "–", set.size).ok_or("dash does not fit")?;
+        let rows = |g: &font::Glyphs| {
+            let ys = g.pixels.iter().map(|p| p.1);
+            ys.clone().max().unwrap_or(0) - ys.min().unwrap_or(0) + 1
+        };
+        let stroke = rows(&dash);
         let h = g.pixels.iter().map(|p| p.1).max().unwrap_or(0)
             - g.pixels.iter().map(|p| p.1).min().unwrap_or(0)
             + 1;
-        let stroke = font::stroke(si);
         println!(
-            "{:>4}{:>8}{:>9}{:>9.0}%{:>12}{:>6}{:>7}   {}",
+            "{:>4}{:>8}{:>9}{:>9.0}%{:>12}{:>6}{:>7}",
             set.size,
             stroke,
             h,
             100.0 * stroke as f64 / h as f64,
             x1 - x0 + 1,
             x0,
-            set.size - 1 - x1,
-            if set.alt { "(16 px, 2 px stroke)" } else { "" }
+            set.size - 1 - x1
         );
     }
-    let pick = [0usize, 1, 5];
+    let pick: Vec<usize> = (0..font::SETS.len()).collect();
     let size_max = 32usize;
     let w = (size_max + 1) * TILES.len() + 1;
     let rows_h: Vec<usize> = pick
