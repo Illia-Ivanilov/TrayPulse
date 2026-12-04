@@ -8,10 +8,10 @@ use crate::sources::mouse::{self, Update};
 use crate::sources::timer::{self, Mode, Timer};
 use crate::sources::{cpu, mem};
 use crate::tray::{self, WM_TRAY};
-use crate::{log, shapes, text, theme};
+use crate::{grids, log, text, theme};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -174,7 +174,7 @@ pub fn classify(msg: u32, wparam: WPARAM, lparam: LPARAM, taskbar_created: u32) 
     }
 }
 
-/// How icons are drawn: pixel size, digit colours (0xRRGGBB) and shape colours.
+/// How icons are drawn: pixel size, digit colours (0xRRGGBB) and grid colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Style {
     pub size: i32,
@@ -182,7 +182,7 @@ pub struct Style {
     /// Colour (0xRRGGBB) of a charging slot's digits.
     pub charge_color: u32,
     pub icon_style: IconStyle,
-    pub shapes: theme::ShapeColors,
+    pub colors: theme::GridColors,
 }
 
 /// What a shape icon shows: fill level (0-100), status colour class, mouse on the dock.
@@ -193,18 +193,27 @@ pub struct Look {
     pub charging: bool,
 }
 
-fn kind(m: Metric) -> shapes::Kind {
+/// Grid of a slot; a charging mouse has its own art.
+fn icon(m: Metric, charging: bool) -> grids::Icon {
     match m {
-        Metric::Cpu => shapes::Kind::Cpu,
-        Metric::Ram => shapes::Kind::Ram,
-        Metric::Timer => shapes::Kind::Timer,
-        Metric::Gpu => shapes::Kind::Gpu,
-        Metric::Mouse => shapes::Kind::Mouse,
+        Metric::Cpu => grids::Icon::Cpu,
+        Metric::Ram => grids::Icon::Ram,
+        Metric::Timer => grids::Icon::Timer,
+        Metric::Gpu => grids::Icon::Gpu,
+        Metric::Mouse if charging => grids::Icon::MouseCharging,
+        Metric::Mouse => grids::Icon::Mouse,
     }
 }
 
-/// Draws a slot: digits from `text`, or the silhouette from `look`.
-fn draw(metric: Metric, text: &str, look: Look, style: Style) -> Result<OwnedIcon, Error> {
+/// Draws a slot: digits from `text`, or the pixel grid from `look`. The timer is Flat, the
+/// others Shaded.
+fn draw(
+    metric: Metric,
+    text: &str,
+    look: Look,
+    style: Style,
+    grids: &grids::Grids,
+) -> Result<OwnedIcon, Error> {
     match style.icon_style {
         IconStyle::Digits => Ok(render::icon(
             text,
@@ -212,18 +221,11 @@ fn draw(metric: Metric, text: &str, look: Look, style: Style) -> Result<OwnedIco
             style.slot_color(look.charging),
         )?),
         IconStyle::Shapes => {
-            let c = style.shapes;
-            let s = shapes::Style {
-                fill: c.fill(look.tone),
-                outline: c.outline,
-                track: c.track,
-                accent: c.accent,
-                charging: look.charging,
-            };
-            let size =
-                u32::try_from(style.size).map_err(|_| windows::core::Error::from(E_INVALIDARG))?;
-            let px = shapes::shape(kind(metric), look.level, size, &s)
-                .ok_or(windows::core::Error::from(E_INVALIDARG))?;
+            // A negative size becomes 0, which `render` refuses like any size below 16.
+            let size = u32::try_from(style.size).unwrap_or(0);
+            let paint = style.colors.paint(look.tone, metric == Metric::Timer);
+            let px = grids::render(grids, icon(metric, look.charging), size, look.level, &paint)
+                .ok_or(Error::Icon(text::ICON_TOO_SMALL))?;
             Ok(render::icon_from_pixels(&px, style.size)?)
         }
     }
@@ -253,7 +255,7 @@ pub fn current_style(config: &Config) -> Style {
         color: theme::text_color(light),
         charge_color: theme::charge_color(light),
         icon_style: config.icon_style,
-        shapes: theme::shape_colors(light, &config.colors.dark, &config.colors.light),
+        colors: theme::grid_colors(light, &config.colors.dark, &config.colors.light),
     }
 }
 
@@ -332,6 +334,8 @@ pub struct Slot {
 pub struct State {
     pub slots: [Slot; 5],
     pub style: Style,
+    /// Parsed once from the shipped art file.
+    grids: grids::Grids,
     cpu: cpu::Cpu,
     timer: Timer,
     /// `None` when no GPU adapter reports a temperature; the GPU slot then stays hidden (FR-6 AC1).
@@ -347,12 +351,13 @@ pub struct State {
 impl State {
     pub fn new(config: Config) -> Result<State, Error> {
         let style = current_style(&config);
+        let grids = grids::parse(grids::PRO)?;
         let shown = render::format_value(None);
         let icons = config.icons;
         let slot = |m: Metric, shown: String, tip: String| -> Result<Slot, Error> {
             Ok(Slot {
                 id: m.id(),
-                icon: draw(m, &shown, Look::default(), style)?,
+                icon: draw(m, &shown, Look::default(), style, &grids)?,
                 text: shown,
                 tip,
                 visible: true,
@@ -388,6 +393,7 @@ impl State {
                 },
             ],
             style,
+            grids,
             cpu: cpu::Cpu::default(),
             timer: Timer::new(Mode::Stopwatch),
             gpu: None,
@@ -646,7 +652,7 @@ impl State {
     /// Icons for every slot's own text and look in `style`; all or nothing.
     fn render_all(&self, style: Style) -> Result<Vec<OwnedIcon>, Error> {
         (Metric::ALL.into_iter().zip(&self.slots))
-            .map(|(m, s)| draw(m, &s.text, s.look, style))
+            .map(|(m, s)| draw(m, &s.text, s.look, style, &self.grids))
             .collect()
     }
 
@@ -712,7 +718,7 @@ impl State {
     }
 
     /// Like `update_to` with a `look`. Digits redraw when the text or `charging` changes; shapes
-    /// when `shapes::step`, the tone or `charging` changes. The new text and look are stored
+    /// when `grids::step`, the tone or `charging` changes. The new text and look are stored
     /// either way.
     pub fn update_look_to(
         &mut self,
@@ -728,7 +734,9 @@ impl State {
             IconStyle::Digits => slot.text != text || slot.look.charging != look.charging,
             IconStyle::Shapes => {
                 let size = u32::try_from(style.size).unwrap_or(0);
-                let step = |l: Look| shapes::step(kind(metric), l.level, size);
+                let grid =
+                    grids::fit(size).and_then(|f| self.grids.get(icon(metric, look.charging), f.s));
+                let step = |l: Look| grid.map(|g| grids::step(g, metric == Metric::Timer, l.level));
                 step(slot.look) != step(look)
                     || slot.look.tone != look.tone
                     || slot.look.charging != look.charging
@@ -746,7 +754,7 @@ impl State {
             }
             return Ok(());
         }
-        let new = draw(metric, &text, look, style)?;
+        let new = draw(metric, &text, look, style, &self.grids)?;
         slot.text = text;
         slot.look = look;
         slot.tip = tip;
@@ -1282,14 +1290,18 @@ mod tests {
         assert_eq!(state.slots[Metric::Timer as usize].look.level, 100);
         let size = u32::try_from(state.style.size).expect("size");
         let (mut expect, mut redraws) = (0, 0);
-        let mut last = shapes::step(kind(Metric::Timer), 100, size);
+        let grid = grids::fit(size)
+            .and_then(|f| state.grids.get(grids::Icon::Timer, f.s))
+            .expect("grid")
+            .clone();
+        let mut last = grids::step(&grid, true, 100);
         let mut handle = state.slots[Metric::Timer as usize].icon.handle();
         for n in 1..=119 {
             let now = t0 + Duration::from_secs(n);
             state.timer_to(now, |_, _, _| Ok(()));
             let look = state.slots[Metric::Timer as usize].look;
             assert_eq!(look.tone, theme::Tone::Timer);
-            let step = shapes::step(kind(Metric::Timer), look.level, size);
+            let step = grids::step(&grid, true, look.level);
             expect += u32::from(step != last);
             last = step;
             let h = state.slots[Metric::Timer as usize].icon.handle();
@@ -1723,8 +1735,10 @@ mod tests {
     fn shape_state(size: i32) -> State {
         let mut state = State::new(Config::default()).expect("state");
         assert_eq!(state.style.icon_style, IconStyle::Shapes);
+        // Pinned: the test must not depend on this machine's theme or DPI.
         let style = Style {
             size,
+            colors: theme::GRID_DARK,
             ..state.style
         };
         state.restyle_to(style, |_, _, _| Ok(())).expect("size");
@@ -1759,7 +1773,7 @@ mod tests {
         let _g = render::gdi_lock();
         let mut state = shape_state(16);
         assert_eq!(cpu_look(&mut state, lv(50)), (true, true));
-        // 8 inner rows: 50 and 51 light the same four.
+        // CPU 16 has 10 fill rows: 50 and 51 give the same row fill.
         assert_eq!(cpu_look(&mut state, lv(51)), (false, false));
         assert_eq!(state.slots[Metric::Cpu as usize].look.level, 51);
         assert_eq!(cpu_look(&mut state, lv(100)), (true, true));
@@ -1794,20 +1808,8 @@ mod tests {
             charging: false,
         };
         cpu_look(&mut state, look);
-        let c = state.style.shapes;
-        let want = shapes::shape(
-            shapes::Kind::Cpu,
-            75,
-            16,
-            &shapes::Style {
-                fill: c.fill(theme::Tone::Crit),
-                outline: c.outline,
-                track: c.track,
-                accent: c.accent,
-                charging: false,
-            },
-        )
-        .expect("shape");
+        let paint = state.style.colors.paint(theme::Tone::Crit, false);
+        let want = grids::render(&state.grids, grids::Icon::Cpu, 16, 75, &paint).expect("render");
         assert_eq!(
             icon_pixels(&state.slots[Metric::Cpu as usize].icon, 16),
             want
@@ -1846,19 +1848,19 @@ mod tests {
             // SAFETY: the current-process pseudo-handle is always valid.
             unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) }
         };
-        for size in [16, 32] {
+        for size in [16, 32, 40] {
             let style = Style {
                 size,
                 ..state.style
             };
-            drop(draw(Metric::Cpu, "", Look::default(), style).expect("warm-up"));
+            drop(draw(Metric::Cpu, "", Look::default(), style, &state.grids).expect("warm-up"));
             let before = count();
             for i in 0..10_000u32 {
                 let look = Look {
                     level: (i % 101) as u8,
                     ..Look::default()
                 };
-                drop(draw(Metric::Cpu, "", look, style).expect("icon"));
+                drop(draw(Metric::Cpu, "", look, style, &state.grids).expect("icon"));
             }
             assert_eq!(count(), before, "size {size}");
         }
@@ -1986,10 +1988,10 @@ mod tests {
         cpu_look(&mut state, warn);
         let before = icon_pixels(&state.slots[Metric::Cpu as usize].icon, 16);
         let style = Style {
-            shapes: if state.style.shapes == theme::SHAPES_LIGHT {
-                theme::SHAPES_DARK
+            colors: if state.style.colors == theme::GRID_LIGHT {
+                theme::GRID_DARK
             } else {
-                theme::SHAPES_LIGHT
+                theme::GRID_LIGHT
             },
             ..state.style
         };
@@ -2005,5 +2007,81 @@ mod tests {
             icon_pixels(&state.slots[Metric::Cpu as usize].icon, 16),
             before
         );
+    }
+
+    /// Runs `update_look_to` on `m`; returns the slot's pixels.
+    fn show(state: &mut State, m: Metric, look: Look) -> Vec<u32> {
+        state
+            .update_look_to(m, "x".into(), "t".into(), look, |_, _, _| Ok(()))
+            .expect("update");
+        icon_pixels(&state.slots[m as usize].icon, state.style.size)
+    }
+
+    #[test]
+    fn fr_2_ac11_charging_mouse_is_green_with_the_real_level() {
+        let _g = render::gdi_lock();
+        let mut state = shape_state(16);
+        state.mouse_to(st(15, true, true), |_, _, _| Ok(()));
+        let look = state.slots[Metric::Mouse as usize].look;
+        assert_eq!(
+            look,
+            Look {
+                level: 15,
+                tone: theme::Tone::Ok,
+                charging: true
+            }
+        );
+        let paint = state.style.colors.paint(theme::Tone::Ok, false);
+        let want = grids::render(&state.grids, grids::Icon::MouseCharging, 16, 15, &paint)
+            .expect("render");
+        let px = icon_pixels(&state.slots[Metric::Mouse as usize].icon, 16);
+        assert_eq!(px, want);
+        // Low fill: fewer filled pixels than at 100 %.
+        let full = grids::render(&state.grids, grids::Icon::MouseCharging, 16, 100, &paint)
+            .expect("render");
+        let fill = |p: &[u32]| {
+            p.iter()
+                .filter(|&&c| c & 0xFF_FFFF == paint.fill.expect("fill")[0])
+                .count()
+        };
+        assert!(fill(&px) < fill(&full));
+        // Not charging: the plain mouse grid in the red status colour.
+        let look = state.look_for(Metric::Mouse, Some(15), false);
+        let plain = show(&mut state, Metric::Mouse, look);
+        let red = state.style.colors.paint(theme::Tone::Crit, false);
+        let want = grids::render(&state.grids, grids::Icon::Mouse, 16, 15, &red).expect("render");
+        assert_eq!(plain, want);
+    }
+
+    #[test]
+    fn fr_2_ac10_size_below_16_is_a_russian_error() {
+        let state = shape_state(16);
+        let style = Style {
+            size: 15,
+            ..state.style
+        };
+        for m in Metric::ALL {
+            match draw(m, "", Look::default(), style, &state.grids) {
+                Err(Error::Icon(t)) => assert_eq!(t, "Значок меньше 16 пикселей"),
+                other => panic!("expected Error::Icon, got {:?}", other.map(|_| ())),
+            }
+        }
+        let e = Error::Icon(text::ICON_TOO_SMALL);
+        assert_eq!(e.to_string(), "icon error: Значок меньше 16 пикселей");
+    }
+
+    #[test]
+    fn fr_2_ac10_timer_slot_is_drawn_flat() {
+        let _g = render::gdi_lock();
+        let mut state = shape_state(16);
+        let look = Look {
+            level: 40,
+            tone: theme::Tone::Timer,
+            charging: false,
+        };
+        let px = show(&mut state, Metric::Timer, look);
+        let paint = state.style.colors.paint(theme::Tone::Timer, true);
+        let want = grids::render(&state.grids, grids::Icon::Timer, 16, 40, &paint).expect("render");
+        assert_eq!(px, want);
     }
 }
