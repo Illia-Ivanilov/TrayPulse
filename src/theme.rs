@@ -30,13 +30,13 @@ pub fn charge_color(light: Option<u32>) -> u32 {
 
 /// Status colour class of a shape icon; `None` = no value.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3C-T8
 pub enum Tone {
     #[default]
     None,
     Ok,
     Warn,
     Crit,
+    #[cfg_attr(not(test), allow(dead_code))] // wired in S3C-T10
     Timer,
 }
 
@@ -80,7 +80,6 @@ pub fn gpu_level(t: Option<u32>, min: u32, max: u32) -> u8 {
 
 /// Colours of shape icons for one theme (0xRRGGBB; `track` is 0xAARRGGBB).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3C-T8
 pub struct ShapeColors {
     pub ok: u32,
     pub warn: u32,
@@ -93,7 +92,6 @@ pub struct ShapeColors {
 }
 
 /// Approved preview values (`examples/dump_icons.rs`).
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3C-T8
 pub const SHAPES_DARK: ShapeColors = ShapeColors {
     ok: 0x6CCB5F,
     warn: 0xF2C94C,
@@ -103,7 +101,6 @@ pub const SHAPES_DARK: ShapeColors = ShapeColors {
     track: 0x40FF_FFFF,
     accent: 0xD4A82F,
 };
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3C-T8
 pub const SHAPES_LIGHT: ShapeColors = ShapeColors {
     ok: 0x0F7B0F,
     warn: 0xA06A00,
@@ -115,7 +112,6 @@ pub const SHAPES_LIGHT: ShapeColors = ShapeColors {
 };
 
 /// Shape colours for the theme (unknown = dark) with the user's overrides applied.
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3C-T8
 pub fn shape_colors(
     light: Option<u32>,
     dark_over: &crate::config::Palette,
@@ -134,7 +130,6 @@ pub fn shape_colors(
 
 impl ShapeColors {
     /// Fill colour for a tone; no value is the neutral outline grey.
-    #[cfg_attr(not(test), allow(dead_code))] // wired in S3C-T8
     pub fn fill(&self, tone: Tone) -> u32 {
         match tone {
             Tone::None => self.outline,

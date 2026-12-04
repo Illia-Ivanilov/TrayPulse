@@ -6,7 +6,7 @@ Out of scope: letters or digits on silhouettes, animation, hysteresis, a setting
 
 Size: about 1200 changed lines; two MRs if needed: (1) T3–T7 with the preview (no behaviour change in the app), (2) T1, T2, T8–T12.
 
-Status: T1, T2, T3–T7 done (look approved by the user, 24 px uses the vector drawing). Remaining: T8–T12. The former T8 (wiring) is split into T8–T11, the former T9 (docs) is now T12.
+Status: T1, T2, T3–T8 done (look approved by the user, 24 px uses the vector drawing). Remaining: T9–T12. The former T8 (wiring) is split into T8–T11, the former T9 (docs) is now T12.
 
 Rule for every remaining task: from T8 on `Config::default().icon_style` is `Shapes`, so existing `app.rs` tests that check digit pixels or digit redraw counts build their state with a `digits()` config helper (`icon_style: IconStyle::Digits`); new shape tests use the default.
 
@@ -57,7 +57,7 @@ Rule for every remaining task: from T8 on `Config::default().icon_style` is `Sha
 - **Done**: check command green; nothing calls it yet (`#[cfg_attr(not(test), allow(dead_code))]` on the new items until T8/T9).
 - **Depends on**: T1.
 
-### S3C-T8 – Draw slots as shapes or digits; redraw key (FR-2 AC9 part, AC12)
+### S3C-T8 – Draw slots as shapes or digits; redraw key (FR-2 AC9 part, AC12) – DONE
 - **Files**: `src/shapes.rs`, `src/app.rs`, `src/main.rs` (drop `#[allow(dead_code)]` on `mod shapes` if clippy allows; otherwise narrow it to the preview-only items).
 - **What**:
   - `shapes.rs`: `pub fn step(kind: Kind, level: u8, size: u32) -> u8` – the part of `level` that changes pixels: `filled_rows` of the picture for sizes 16–23 (not the timer), `level.min(100)` otherwise.

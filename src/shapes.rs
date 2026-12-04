@@ -258,6 +258,17 @@ pub fn filled_rows(a: &Art, level: u8) -> usize {
     (a.base * 100 + level * (n - a.base) + 50) / 100
 }
 
+/// The part of `level` that changes pixels at `size`: lit rows of the picture for sizes 16-23
+/// (not the ring), the level itself otherwise. Equal steps give equal pixels (redraw key).
+pub fn step(kind: Kind, level: u8, size: u32) -> u8 {
+    let level = level.min(100);
+    if kind == Kind::Timer || !(MIN_SIZE..VECTOR_MIN_SIZE).contains(&size) {
+        return level;
+    }
+    let ps = if size >= 20 { 20 } else { 16 };
+    art(kind, ps).map_or(level, |a| filled_rows(a, level) as u8)
+}
+
 fn opaque(rgb: u32) -> u32 {
     0xFF00_0000 | (rgb & 0x00FF_FFFF)
 }
@@ -698,6 +709,26 @@ mod tests {
                 shape(Kind::Cpu, 100, size, &STYLE),
                 shape(Kind::Cpu, 100, size, &on)
             );
+        }
+    }
+
+    #[test]
+    fn fr_2_ac12_step_is_monotone_and_equal_steps_give_equal_pixels() {
+        for size in [16, 19, 20, 23, 24, 32] {
+            for k in KINDS {
+                let mut prev: Option<(u8, Vec<u32>)> = None;
+                for level in 0..=100u8 {
+                    let (st, px) = (step(k, level, size), shape(k, level, size, &STYLE));
+                    let px = px.expect("shape");
+                    if let Some((ps, ppx)) = &prev {
+                        assert!(st >= *ps, "{k:?} {size} {level}");
+                        if st == *ps {
+                            assert_eq!(&px, ppx, "{k:?} {size} {level}");
+                        }
+                    }
+                    prev = Some((st, px));
+                }
+            }
         }
     }
 
