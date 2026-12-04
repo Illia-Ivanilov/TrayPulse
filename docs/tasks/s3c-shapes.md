@@ -6,7 +6,7 @@ Out of scope: letters or digits on silhouettes, animation, hysteresis, a setting
 
 Size: about 1200 changed lines; two MRs if needed: (1) T3–T7 with the preview (no behaviour change in the app), (2) T1, T2, T8–T12.
 
-Status: T1, T2, T3–T10 done (look approved by the user, 24 px uses the vector drawing). Remaining: T11–T12. The former T8 (wiring) is split into T8–T11, the former T9 (docs) is now T12.
+Status: T1, T2, T3–T10 done (look approved by the user, 24 px uses the vector drawing). T11 and T12 done. The former T8 (wiring) is split into T8–T11, the former T9 (docs) is now T12.
 
 Rule for every remaining task: from T8 on `Config::default().icon_style` is `Shapes`, so existing `app.rs` tests that check digit pixels or digit redraw counts build their state with a `digits()` config helper (`icon_style: IconStyle::Digits`); new shape tests use the default.
 
@@ -87,7 +87,7 @@ Rule for every remaining task: from T8 on `Config::default().icon_style` is `Sha
 - **Done**: mode switches from the menu without restart and survives a restart; check command green.
 - **Depends on**: T8.
 
-### S3C-T12 – SPEC and decisions
+### S3C-T12 – SPEC and decisions – DONE
 - **Files**: `docs/SPEC.md`, `docs/decisions.md`.
 - **What**: FR-2 AC10: pictures may use `c` (accent, RAM contacts) besides `#`/`o`/`.`; the timer ring has no picture and is always drawn by code with anti-aliasing (exception to «16–23 use pictures»); the charging bolt is a pixel picture at 16/20 and a vector over the fill from 24; AC11: outline is a dimmed grey per theme (not the status colour), no value = level 0 with the neutral outline-colour fill (GPU bulb grey), rising rule «strictly above», mouse rule inclusive, timer level per Q-SH3 (`stopwatch_ring_min`); §3 menu adds «Фигуры»; §5 config row lists `icon_style`, `ram_*`, `mouse_warn`, `gpu_scale_*`, `stopwatch_ring_min`, `[colors.dark]`/`[colors.light]`; §9 stage row «3c. Shape icons | FR-2 AC9–AC13»; decisions: one line each for the items above, the `step` redraw key, shape colours as constants in `theme.rs` copied from the approved preview.
 - **Tests**: none (docs only); check command green.
@@ -99,6 +99,14 @@ Rule for every remaining task: from T8 on `Config::default().icon_style` is `Sha
 - [ ] Threshold colours: CPU/RAM/GPU green → yellow → red, mouse inverted, charging green with the bolt, timer blue; no value = grey (GPU bulb grey)
 - [ ] Timer ring shrinks during a countdown, grows and wraps for the stopwatch, stays still when stopped or paused
 - [ ] Switching shapes/digits from the menu works without restart and is kept after a restart
+- [ ] No GDI growth after one hour (`GetGuiResources`) in both modes
+
+### Final list for the stage (S3C-T12)
+- [ ] 100, 125, 150, 200, 300 % scaling: shapes are crisp, good-looking at 32 and above
+- [ ] No grey fringes on the shapes at 16 and 20 px
+- [ ] Dark and light theme: icons are told apart without labels
+- [ ] Threshold colours: CPU/RAM/GPU green, yellow, red; mouse inverted; charging green; timer blue
+- [ ] Mode switch from the menu works without restart and survives a restart
 - [ ] No GDI growth after one hour (`GetGuiResources`) in both modes
 
 ## Open questions and risks

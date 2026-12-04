@@ -68,3 +68,8 @@ One line each: date – decision – reason.
 2026-12-03 – Stage 3b: `examples/make_ico.rs` is deleted (it drew letters); `assets/app.ico` stays until there is a logo. The temporary `--font-compare` flag is removed. The «100» decision of stage 4 stays («100» is shown whole), now through the narrow «1» instead of condensing.
 2026-12-03 – Q3 closed: only Windows 11 is verified for 0.1; Windows 10 stays unverified (recorded in README limits). Q4 closed: variant (a), one week of use on the release exe passed, `v0.1.0` tagged on `main`. All 'MVP is done when' items ticked.
 2026-12-04 – Shapes (S3C): 24 px uses the vector drawing (chosen by the user after comparing sheets); the 20 px picture centred with a 2 px margin stays only as a preview variant in dump_icons and is not used by the app (it keeps using the 20 px picture for 21–23 px).
+2026-12-04 – Shapes (S3C): the outline is a dimmed grey at 60–70 % of the theme brightness – it frames the silhouette without competing with the status fill.
+2026-12-04 – Shapes (S3C): the timer ring is always drawn by code and anti-aliased at every size (exception to the 16–23 px pictures) – a 2 px ring on a text picture looks jagged.
+2026-12-04 – Shapes (S3C): FR-11 (stage 14) reuses `theme::Tone`, `rising` and `falling` for digit colours instead of a second enum.
+2026-12-04 – Shapes (S3C): shape colours are constants in `theme.rs` copied from the approved preview; `examples/dump_icons.rs` keeps its own copy because it cannot import `theme.rs`, a mismatch only affects the preview sheets.
+2026-12-04 – Shapes (S3C): the redraw key is `shapes::step` (filled rows at 16–23 px, percent otherwise), plus tone and charging – a level change that does not move a pixel does not redraw.

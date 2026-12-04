@@ -28,7 +28,7 @@ One role: the person who runs the program on their own PC. No accounts, no netwo
 - Four icons: CPU load (%), RAM used (%), GPU temperature (°C), battery of the Hellyberry HM47 Pro mouse through its dongle (%).
 - GPU: temperature from D3DKMT adapter perf data (any vendor whose driver reports it; verified on NVIDIA).
 - Timer and stopwatch: one separate icon, time chosen from the menu, Windows notification at the end.
-- Menu: toggle CPU and RAM icons, autostart, exit.
+- Menu: toggle CPU and RAM icons, shapes/digits switch «Фигуры» (stage 3c), autostart, exit.
 - Settings in one file under `%APPDATA%`; autostart via the current user's `Run` registry key.
 - One exe, no installer, no VC++ Redistributable (static CRT).
 
@@ -80,8 +80,8 @@ Acceptance criteria:
 - AC7: text colour follows `SystemUsesLightTheme` (0 = dark panel, white text; missing value = white), re-read on `WM_SETTINGCHANGE` with `ImmersiveColorSet`. This value is widely used but undocumented.
 - AC8 (manual): «7», «42», «100», «–» are readable at 100%, 150%, 200% in light and dark themes; a theme switch recolours icons without restart; the «100» question is resolved and written to `docs/decisions.md`.
 - AC9: config key `icon_style = "shapes" | "digits"`, default `shapes`; an unknown value gives the default and one WARN log line; the tray menu item «Фигуры» (checked = shapes) switches the mode and redraws every icon at once, without restart. `digits` is the pixel font of AC2/AC6.
-- AC10: `shapes::shape(kind, level, size, style)` (pure, `std` only) returns ARGB straight-alpha pixels of a metric silhouette (CPU chip, RAM module, GPU thermometer, mouse, timer ring) filled bottom-up by `level` 0–100, no digits or letters. Sizes 16–19 use the 16 px picture and 20–23 the 20 px picture (centred by whole pixels), pictures are text pictures (`#` outline, `o` inside, `.` empty) filled by whole rows, outline exactly 1 px, alpha 0 or 255 for the outline and the fill; sizes from 24 px are drawn by code for the exact size (signed distance, anti-aliased), never scaled; sizes below 16 are an error. Tested: picture dimensions and characters, non-empty inner rows, monotone filled rows, buffer size, level 0 differs from level 100, transparent corner, determinism.
-- AC11: fill colour by status: CPU, RAM, GPU green / yellow / red from `*_warn` / `*_crit` (GPU level is `gpu_scale_min`…`gpu_scale_max`, clamped), mouse inverted (`mouse_warn`, `mouse_low`, inclusive) and green while charging, timer blue; no value gives an empty silhouette without a status colour. Colour defaults are constants in `theme.rs`; optional `[colors.dark]` / `[colors.light]` tables override them.
+- AC10: `shapes::shape(kind, level, size, style)` (pure, `std` only) returns ARGB straight-alpha pixels of a metric silhouette (CPU chip, RAM module, GPU thermometer, mouse, timer ring) filled bottom-up by `level` 0–100, no digits or letters. Sizes 16–19 use the 16 px picture and 20–23 the 20 px picture (centred by whole pixels), pictures are text pictures (`#` outline, `o` inside, `.` empty, `c` accent colour for the RAM contacts) filled by whole rows, outline exactly 1 px, alpha 0 or 255 for the outline and the fill; the timer ring has no picture and is always drawn by code, anti-aliased, at every size (exception to the picture rule); the charging bolt on the mouse is a pixel picture at 16 and 20 and a vector over the fill from 24; sizes from 24 px are drawn by code for the exact size (signed distance, anti-aliased), never scaled; sizes below 16 are an error. Tested: picture dimensions and characters, non-empty inner rows, monotone filled rows, buffer size, level 0 differs from level 100, transparent corner, determinism.
+- AC11: fill colour by status: CPU, RAM, GPU green / yellow / red from `*_warn` / `*_crit` (GPU level is `gpu_scale_min`…`gpu_scale_max`, clamped), mouse inverted (`mouse_warn`, `mouse_low`, inclusive) and green while charging, timer blue; the outline is a dimmed grey per theme (about 60–70 % brightness), never the status colour; no value gives level 0 with the neutral outline-colour fill (outline grey; the GPU thermometer bulb, always filled, is grey too). CPU, RAM and GPU use the strict rule (`> warn` yellow, `> crit` red), the mouse the inclusive one (`<= mouse_warn` yellow, `<= mouse_low` red); charging wins over any level. The timer level is the remaining share of a countdown and the elapsed share of `stopwatch_ring_min` for the stopwatch (wraps). Colour defaults are constants in `theme.rs`; optional `[colors.dark]` / `[colors.light]` tables (`ok`, `warn`, `crit`, `timer` as `"#RRGGBB"`; a bad string gives the default) override them.
 - AC12: `cargo run --example dump_icons` also writes `target/icons/shapes-sheet-<size>-{dark,light}.png` (16, 20, 24, 28, 32, 40, 48, 64; five icons at levels 0, 25, 50, 75, 100, black and white, plus an x8 copy); the leak test of AC3 passes for both modes.
 - AC13 (manual): shapes are crisp at 100 %–300 %, readable in both themes, told apart without labels, the mode switches from the menu without restart.
 
@@ -183,7 +183,7 @@ No database. Two local files and one registry value:
 
 | Item | Location | Content |
 | --- | --- | --- |
-| Config | `%APPDATA%\traypulse\config.toml` | Visible icons, timer durations, polling tunables, status-colour thresholds |
+| Config | `%APPDATA%\traypulse\config.toml` | Visible icons, timer durations, polling tunables, status-colour thresholds, shape icons (`icon_style`, `ram_warn`/`ram_crit`, `mouse_warn`, `gpu_scale_min`/`gpu_scale_max`, `stopwatch_ring_min`, `[colors.dark]`/`[colors.light]`) |
 | Log | `%LOCALAPPDATA%\traypulse\traypulse.log` | Errors, source init failures, ignored values, panics |
 | Autostart | `HKCU\...\Run\traypulse` | Quoted exe path |
 
@@ -251,6 +251,7 @@ The `/run-stage` loop starts at stage 2. Stage 1 is manual and already done.
 | 7. Mouse battery through the dongle | FR-7 | Same, plus manual checks of FR-7 |
 | 8. Settings and autostart | FR-8 | Same, plus manual checks of FR-8 |
 | 9. Release 0.1 | FR-9, NFR-1–5 | All "MVP is done when" items ticked |
+| 3c. Shape icons | FR-2 AC9–AC13 | Same, plus manual checks of FR-2 AC13 (after release 0.1, before stage 14) |
 | 14. Status colours | FR-11 | Same, plus manual checks of FR-11 (after release 0.1) |
 | 10–13 | After MVP (stage 10 includes Bluetooth LE battery, FR-10) | Not planned now |
 
