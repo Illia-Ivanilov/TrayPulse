@@ -480,6 +480,111 @@ fn ram(c: &Ctx, acc: &mut Acc) {
     acc.add(c.style.accent, c.cov(pads));
 }
 
+fn gpu(c: &Ctx, acc: &mut Acc) {
+    // Scale ticks on the right need room, so the thermometer moves left a little.
+    let ticks = c.size >= 32;
+    let (x, y) = (c.x - if ticks { 13.5 } else { 16.0 }, c.y);
+    let stem = rbox(x, y - 12.5, 3.4, 9.5, 3.4);
+    let bulb = x.hypot(y - 24.0) - 6.0;
+    let body = stem.min(bulb);
+    // The bulb is always full: the level-0 waterline is the top of the bulb.
+    c.fill(acc, body + c.w, 3.0 + c.w, 18.0 + c.w, true);
+    let mut ol = body.max(-body - c.w);
+    if ticks {
+        for ty in [8.0, 13.0, 18.0] {
+            ol = ol.min(rbox(x - 6.2, y - ty, 1.6, 0.6, 0.3));
+        }
+    }
+    c.outline(acc, ol);
+}
+
+/// Distance to a polygon, negative inside (Inigo Quilez' formulation).
+fn poly(p: (f32, f32), v: &[(f32, f32)]) -> f32 {
+    let dot = |a: (f32, f32), b: (f32, f32)| a.0 * b.0 + a.1 * b.1;
+    let sub = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0, a.1 - b.1);
+    let mut d = dot(sub(p, v[0]), sub(p, v[0]));
+    let mut sign = 1.0;
+    let mut j = v.len() - 1;
+    for i in 0..v.len() {
+        let e = sub(v[j], v[i]);
+        let w = sub(p, v[i]);
+        let t = (dot(w, e) / dot(e, e)).clamp(0.0, 1.0);
+        let b = (w.0 - e.0 * t, w.1 - e.1 * t);
+        d = d.min(dot(b, b));
+        let c = [p.1 >= v[i].1, p.1 < v[j].1, e.0 * w.1 > e.1 * w.0];
+        if c.iter().all(|&b| b) || c.iter().all(|&b| !b) {
+            sign = -sign;
+        }
+        j = i;
+    }
+    sign * d.sqrt()
+}
+
+const BOLT: [(f32, f32); 6] = [
+    (19.5, 8.0),
+    (11.5, 18.5),
+    (15.8, 18.5),
+    (13.5, 25.5),
+    (21.5, 14.0),
+    (17.2, 14.0),
+];
+
+fn mouse(c: &Ctx, acc: &mut Acc) {
+    let (x, y) = (c.x - 16.0, c.y - 16.5);
+    let body = rbox(x, y, 8.0, 12.5, if y < 0.0 { 7.0 } else { 6.5 });
+    let inset = c.w + 0.7;
+    c.fill(acc, body + inset, 4.0 + inset, 29.0 - inset, false);
+    let half = c.w * 0.5;
+    // Button split: a line across and a divider above it; a wheel slot on larger sizes.
+    let mut ol = body.max(-body - c.w);
+    ol = ol.min(rbox(x, c.y - 11.0, 8.0, half, 0.0).max(body));
+    ol = ol.min(rbox(x, c.y - 7.5, half, 3.5, 0.0).max(body));
+    if c.size >= 28 {
+        ol = ol.min(rbox(x, c.y - 7.5, 1.0, 2.2, 1.0));
+    }
+    c.outline(acc, ol);
+    if c.style.charging {
+        c.outline(acc, poly((c.x, c.y), &BOLT));
+    }
+}
+
+/// Coverage of the sector that starts at `from` and runs `len` ≤ π radians clockwise.
+fn sector(phi: f32, from: f32, len: f32, px_per_rad: f32) -> f32 {
+    let tau = std::f32::consts::TAU;
+    let mut r = phi - from;
+    r -= tau * (r / tau).round();
+    (0.5 + r * px_per_rad).clamp(0.0, 1.0) * (0.5 - (r - len) * px_per_rad).clamp(0.0, 1.0)
+}
+
+fn timer(c: &Ctx, acc: &mut Acc) {
+    use std::f32::consts::{PI, TAU};
+    let (x, y) = (c.x - 16.0, c.y - 16.0);
+    let r = x.hypot(y);
+    let ring = c.cov((r - 11.2).abs() - 1.8);
+    acc.add(
+        c.style.track,
+        f32::from((c.style.track >> 24) as u8) / 255.0 * ring,
+    );
+    if c.level == 0 {
+        return;
+    }
+    let end = f32::from(c.level.min(100)) / 100.0 * TAU;
+    let phi = x.atan2(-y).rem_euclid(TAU);
+    let pk = (r * c.k).max(1e-3);
+    let arc = if c.level >= 100 {
+        1.0
+    } else if end <= PI {
+        sector(phi, 0.0, end, pk)
+    } else {
+        1.0 - sector(phi, end, TAU - end, pk)
+    };
+    acc.add(c.style.fill, ring * arc);
+    if c.size >= 32 && c.level < 100 {
+        let d = (c.x - 16.0 - 11.2 * end.sin()).hypot(c.y - 16.0 + 11.2 * end.cos()) - 2.6;
+        c.outline(acc, d);
+    }
+}
+
 /// Pixels of `kind` drawn by code for exactly `size`×`size` (never scaled).
 fn vector(kind: Kind, level: u8, size: u32, style: &Style) -> Vec<u32> {
     let k = size as f32 / UNITS;
@@ -502,7 +607,9 @@ fn vector(kind: Kind, level: u8, size: u32, style: &Style) -> Vec<u32> {
             match kind {
                 Kind::Cpu => cpu(&c, &mut acc),
                 Kind::Ram => ram(&c, &mut acc),
-                _ => {}
+                Kind::Gpu => gpu(&c, &mut acc),
+                Kind::Mouse => mouse(&c, &mut acc),
+                Kind::Timer => timer(&c, &mut acc),
             }
             out.push(acc.0);
         }
@@ -653,7 +760,7 @@ mod tests {
 
     #[test]
     fn fr_2_ac10_vector_buffer_size_corner_and_determinism() {
-        for kind in [Kind::Cpu, Kind::Ram] {
+        for kind in KINDS {
             for size in VECTOR_SIZES {
                 let a = shape(kind, 50, size, &STYLE).expect("vector");
                 assert_eq!(a.len(), (size * size) as usize, "{kind:?} {size}");
@@ -665,7 +772,7 @@ mod tests {
 
     #[test]
     fn fr_2_ac10_vector_level_changes_the_picture() {
-        for kind in [Kind::Cpu, Kind::Ram] {
+        for kind in KINDS {
             for size in VECTOR_SIZES {
                 let lo = shape(kind, 0, size, &STYLE).expect("vector");
                 let hi = shape(kind, 100, size, &STYLE).expect("vector");
@@ -681,9 +788,18 @@ mod tests {
     fn fr_2_ac10_vector_fill_colour_appears_only_with_level() {
         let fill = STYLE.fill;
         let has_fill = |px: &[u32]| px.iter().any(|&p| p >> 24 == 0xFF && p & 0xFF_FFFF == fill);
-        for kind in [Kind::Cpu, Kind::Ram] {
-            assert!(!has_fill(&shape(kind, 0, 32, &STYLE).expect("vector")));
-            assert!(has_fill(&shape(kind, 100, 32, &STYLE).expect("vector")));
+        for kind in KINDS {
+            // The thermometer bulb is full at level 0 by design.
+            if kind != Kind::Gpu {
+                assert!(
+                    !has_fill(&shape(kind, 0, 32, &STYLE).expect("vector")),
+                    "{kind:?}"
+                );
+            }
+            assert!(
+                has_fill(&shape(kind, 100, 32, &STYLE).expect("vector")),
+                "{kind:?}"
+            );
         }
     }
 
@@ -694,5 +810,46 @@ mod tests {
         assert_eq!(a.0, 0x80FF_0000);
         a.add(0xFF_0000, 1.0);
         assert_eq!(a.0, 0xFFFF_0000);
+    }
+
+    #[test]
+    fn fr_2_ac10_bolt_only_when_charging() {
+        let on = Style {
+            charging: true,
+            ..STYLE
+        };
+        for size in VECTOR_SIZES {
+            let a = shape(Kind::Mouse, 50, size, &STYLE).expect("vector");
+            let b = shape(Kind::Mouse, 50, size, &on).expect("vector");
+            assert_ne!(a, b, "{size}");
+            let t1 = shape(Kind::Timer, 50, size, &STYLE).expect("vector");
+            let t2 = shape(Kind::Timer, 50, size, &on).expect("vector");
+            assert_eq!(t1, t2);
+        }
+    }
+
+    #[test]
+    fn fr_2_ac10_timer_arc_grows_with_the_level() {
+        let fill = |px: &[u32]| {
+            px.iter()
+                .filter(|&&p| p >> 24 == 0xFF && p & 0xFF_FFFF == STYLE.fill)
+                .count()
+        };
+        for size in VECTOR_SIZES {
+            let mut prev = 0;
+            for level in (0..=100).step_by(5) {
+                let n = fill(&shape(Kind::Timer, level, size, &STYLE).expect("vector"));
+                assert!(n >= prev, "{size} level {level}: {n} < {prev}");
+                prev = n;
+            }
+            assert!(prev > 0);
+        }
+    }
+
+    #[test]
+    fn fr_2_ac10_thermometer_level_zero_keeps_the_bulb() {
+        let px = shape(Kind::Gpu, 0, 48, &STYLE).expect("vector");
+        // Bulb centre (16, 24) units = (24, 36) px at 48 px.
+        assert_eq!(px[36 * 48 + 24], 0xFF00_0000 | STYLE.fill);
     }
 }
