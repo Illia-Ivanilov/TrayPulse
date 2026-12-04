@@ -1,25 +1,29 @@
 //! Renders sample icons to `target/icons/` as PNG (dark and light background, plus x8 copies).
 
+// the example includes the whole module but uses only part of it
 #[allow(dead_code)]
 #[path = "../src/render.rs"]
 mod render;
 
-#[allow(dead_code)]
 #[path = "../src/font.rs"]
 mod font;
 
+// the example includes the whole module but uses only part of it
 #[allow(dead_code)]
 #[path = "../src/error.rs"]
 mod error;
 
+// the example includes the whole module but uses only part of it
 #[allow(dead_code)]
 #[path = "../src/config.rs"]
 mod config;
 
+// the example includes the whole module but uses only part of it
 #[allow(dead_code)]
 #[path = "../src/theme.rs"]
 mod theme;
 
+// the example includes the whole module but uses only part of it
 #[allow(dead_code)]
 #[path = "../src/grids.rs"]
 mod grids;

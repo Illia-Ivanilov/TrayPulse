@@ -70,7 +70,6 @@ fn dib(size: i32) -> Result<(Gdi, *mut u32)> {
 
 /// ARGB pixels (row-major, `size`x`size`) of `text` in `color` (0xRRGGBB) in the pixel font:
 /// a lit pixel is opaque, every other one fully transparent. Sizes below `font::MIN_SIZE` are an error.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn pixels(text: &str, size: i32, color: u32) -> Result<Vec<u32>> {
     let canvas = u32::try_from(size).map_err(|_| E_INVALIDARG)?;
     if canvas < font::MIN_SIZE {
@@ -97,7 +96,7 @@ pub fn and_mask(argb: &[u32], size: usize) -> Vec<u8> {
 }
 
 /// Opaque composite of icon pixels (straight alpha, 0xAARRGGBB) over the solid colour `bg` (0xRRGGBB).
-#[cfg_attr(not(test), allow(dead_code))] // example only
+#[cfg_attr(not(test), allow(dead_code))] // used only by examples/dump_icons.rs and tests
 pub fn on_background(argb: &[u32], bg: u32) -> Vec<u32> {
     argb.iter()
         .map(|p| {
@@ -112,7 +111,7 @@ pub fn on_background(argb: &[u32], bg: u32) -> Vec<u32> {
 }
 
 /// Nearest-neighbour upscale of a `size`x`size` image by an integer `factor`.
-#[cfg_attr(not(test), allow(dead_code))] // example only
+#[cfg_attr(not(test), allow(dead_code))] // used only by examples/dump_icons.rs and tests
 pub fn scale_nearest(pixels: &[u32], size: usize, factor: usize) -> Vec<u32> {
     let n = size * factor;
     (0..n * n)
@@ -121,7 +120,6 @@ pub fn scale_nearest(pixels: &[u32], size: usize, factor: usize) -> Vec<u32> {
 }
 
 /// Draws `text` into a `size` px icon in `color` (0xRRGGBB).
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn icon(text: &str, size: i32, color: u32) -> Result<OwnedIcon> {
     icon_from_pixels(&pixels(text, size, color)?, size)
 }
