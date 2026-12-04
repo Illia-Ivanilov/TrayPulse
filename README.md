@@ -1,6 +1,6 @@
 # TrayPulse
 
-A lightweight Windows tray monitor written in Rust. It shows CPU load, RAM usage, GPU temperature, mouse battery and a timer as separate tray icons with drawn digits. No administrator rights, no drivers, no network access.
+A lightweight Windows tray monitor written in Rust. It shows CPU load, RAM usage, GPU temperature, mouse battery and a timer as separate tray icons. By default each icon is a silhouette (CPU, RAM, thermometer, mouse, timer ring) that fills by level and changes colour by status (green, yellow, red), drawn from pixel grids at 16, 20, 24 and 32 px. Digits mode is the fallback: tick or untick «Фигуры» in the tray menu to switch. No administrator rights, no drivers, no network access.
 
 ![TrayPulse in the tray](docs/screenshot.png)
 <!-- TODO: the user commits docs/screenshot.png -->
@@ -35,7 +35,7 @@ Windows hides new tray icons in the overflow flyout by default.
 
 ## Files
 
-- Config: `%APPDATA%\traypulse\config.toml`, created the first time you show or hide the CPU or RAM icon in the menu (or create it by hand). Keys: `poll_interval_ms`, `gpu_interval_s`, `mouse_interval_s`, `timer_minutes`, and the `[icons]` table with `cpu` and `ram`. Out-of-range values are clamped; a corrupt file is renamed to `config.toml.bad` and defaults are used.
+- Config: `%APPDATA%\traypulse\config.toml`, created the first time you show or hide the CPU or RAM icon or switch «Фигуры» in the menu (or create it by hand). Keys: `icon_style` (`shapes` or `digits`), `poll_interval_ms`, `gpu_interval_s`, `mouse_interval_s`, `timer_minutes`, the warning and critical thresholds (`cpu_warn`, `ram_crit`, `mouse_low` and similar), the `[icons]` table with `cpu` and `ram`, and optional `[colors.dark]` / `[colors.light]` tables. Out-of-range values are clamped; a corrupt file is renamed to `config.toml.bad` and defaults are used.
 - Log: `%LOCALAPPDATA%\traypulse\traypulse.log`.
 
 Nothing leaves the machine.
