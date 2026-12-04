@@ -156,9 +156,40 @@ pub fn step(grid: &Grid, ring: bool, level: u8) -> u16 {
     (full * 3 + usize::from(frac)) as u16
 }
 
-/// Straight-alpha ARGB sprite (`size*size`) of one grid, Shaded. `level` 0..=100; `paint.fill`
-/// `None` is the empty silhouette. The ring fill (`ring = true`) comes in S3D-T5: for now only
-/// the outline and the bolt are drawn.
+/// Number (0..=16) of the 4x4 sub-samples of cell `(x, y)` lying inside the clockwise-from-12
+/// sector of `level` percent. The only float code of the renderer.
+fn ring_cover(size: u32, x: u32, y: u32, level: u8) -> u8 {
+    let c = f64::from(size) / 2.0;
+    let level = f64::from(level.min(100)) / 100.0;
+    let mut n = 0;
+    for sy in 0..4 {
+        for sx in 0..4 {
+            let px = f64::from(x) + (f64::from(sx) + 0.5) / 4.0 - c;
+            let py = f64::from(y) + (f64::from(sy) + 0.5) / 4.0 - c;
+            let mut ang = px.atan2(-py); // clockwise from 12 o'clock
+            if ang < 0.0 {
+                ang += std::f64::consts::TAU;
+            }
+            if ang / std::f64::consts::TAU < level {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// Fill alpha of a ring cell from its coverage `c/16` (same quantisation as the row fill).
+fn ring_alpha(c: u8) -> u8 {
+    match c {
+        c if c * 6 < 16 => 0,
+        c if c * 2 < 16 => 85,
+        c if c * 6 < 80 => 170,
+        _ => 255,
+    }
+}
+
+/// Straight-alpha ARGB sprite (`size*size`) of one grid. `level` 0..=100; `paint.fill` `None` is
+/// the empty silhouette. `ring = true` fills `o` cells by angle (timer, no top-row highlight).
 #[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
 pub fn sprite(grid: &Grid, ring: bool, level: u8, paint: &Paint) -> Vec<u32> {
     let s = grid.size as usize;
@@ -181,6 +212,13 @@ pub fn sprite(grid: &Grid, ring: bool, level: u8, paint: &Paint) -> Vec<u32> {
         }
     }
     let argb = |a: u8, rgb: u32| u32::from(a) << 24 | rgb;
+    let cell_alpha = |i: usize, y: usize| {
+        if ring && paint.fill.is_some() {
+            ring_alpha(ring_cover(grid.size, (i % s) as u32, y as u32, level))
+        } else {
+            row_alpha[y]
+        }
+    };
     grid.a
         .iter()
         .enumerate()
@@ -202,7 +240,7 @@ pub fn sprite(grid: &Grid, ring: bool, level: u8, paint: &Paint) -> Vec<u32> {
                     argb(a, paint.outline[usize::from(k)])
                 }
                 b'o' => match paint.fill {
-                    Some(fill) if row_alpha[y] > 0 => {
+                    Some(fill) if cell_alpha(i, y) > 0 => {
                         let l = if Some(y) == top {
                             b'h'
                         } else {
@@ -218,7 +256,7 @@ pub fn sprite(grid: &Grid, ring: bool, level: u8, paint: &Paint) -> Vec<u32> {
                             b'g' => 3,
                             _ => 0,
                         };
-                        argb(row_alpha[y], fill[k])
+                        argb(cell_alpha(i, y), fill[k])
                     }
                     _ => 0,
                 },
@@ -227,6 +265,18 @@ pub fn sprite(grid: &Grid, ring: bool, level: u8, paint: &Paint) -> Vec<u32> {
             }
         })
         .collect()
+}
+
+/// Pixels of `icon` on a `t*t` canvas: fit, sprite (ring for the timer), place. `None` below 16.
+#[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
+pub fn render(grids: &Grids, icon: Icon, t: u32, level: u8, paint: &Paint) -> Option<Vec<u32>> {
+    let fit = fit(t)?;
+    let grid = grids.get(icon, fit.s)?;
+    Some(place(
+        &sprite(grid, icon == Icon::Timer, level, paint),
+        fit,
+        t,
+    ))
 }
 
 fn err(line: usize, reason: &'static str) -> Error {
@@ -806,6 +856,153 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn timer(size: u32, level: u8, paint: &Paint) -> Vec<u32> {
+        let g = pro();
+        sprite(g.get(Icon::Timer, size).expect("grid"), true, level, paint)
+    }
+
+    fn filled_o(size: u32, px: &[u32]) -> usize {
+        let g = pro();
+        let grid = g.get(Icon::Timer, size).expect("grid");
+        grid.a
+            .iter()
+            .zip(px)
+            .filter(|&(&c, &p)| c == b'o' && p != 0)
+            .count()
+    }
+
+    #[test]
+    fn fr_2_ac10_ring_cover_counts_and_quantised_steps() {
+        // (x, y, level, count, alpha) on the 16 grid; counts computed with the script's timer_cov
+        for (x, y, level, c, alpha) in [
+            (8, 7, 4, 2, 0),
+            (8, 7, 6, 3, 85),
+            (6, 7, 80, 7, 85),
+            (8, 0, 1, 8, 170),
+            (8, 7, 19, 13, 170),
+            (8, 7, 20, 14, 255),
+        ] {
+            assert_eq!(ring_cover(16, x, y, level), c, "({x},{y}) level {level}");
+            assert_eq!(ring_alpha(c), alpha, "count {c}");
+        }
+        assert_eq!(ring_alpha(0), 0);
+        assert_eq!(ring_alpha(16), 255);
+        assert_eq!(ring_cover(32, 16, 15, 0), 0);
+        assert_eq!(ring_cover(32, 16, 15, 100), 16);
+    }
+
+    #[test]
+    fn fr_2_ac10_ring_runs_clockwise_from_12() {
+        let g = pro();
+        let grid = g.get(Icon::Timer, 16).expect("grid");
+        let o = |x: usize, y: usize| grid.a[y * 16 + x] == b'o';
+        assert!(o(10, 1) && o(5, 1));
+        let t25 = timer(16, 25, &PAINT);
+        assert_ne!(t25[16 + 10], 0, "top right quadrant filled");
+        assert_eq!(t25[16 + 5], 0, "top left empty");
+        assert_eq!(t25[16 + 10] >> 24, 255);
+        // 50: right half yes, left half no; 75: top left still empty only above the 9 o'clock line
+        let t50 = timer(16, 50, &PAINT);
+        assert_ne!(filled_o(16, &t50), 0);
+        for y in 0..16 {
+            for x in 0..8 {
+                assert!(grid.a[y * 16 + x] != b'o' || t50[y * 16 + x] == 0);
+            }
+        }
+        assert_eq!(filled_o(16, &timer(16, 0, &PAINT)), 0);
+        let total = grid.a.iter().filter(|&&c| c == b'o').count();
+        assert_eq!(filled_o(16, &timer(16, 100, &PAINT)), total);
+        assert_eq!(filled_o(16, &timer(16, 100, &NO_DATA)), 0);
+    }
+
+    #[test]
+    fn fr_2_ac10_ring_filled_count_monotone() {
+        for size in SIZES {
+            let mut last = 0;
+            for level in 0..=100 {
+                let n = filled_o(size, &timer(size, level, &PAINT));
+                assert!(n >= last, "size {size} level {level}");
+                last = n;
+            }
+        }
+    }
+
+    #[test]
+    fn fr_2_ac10_flat_has_one_outline_and_one_fill_colour() {
+        let flat = Paint {
+            outline: [0x808080; 5],
+            fill: Some([0x3030FF; 4]),
+            bolt: 0xEE0000,
+        };
+        let g = pro();
+        // grid B (CPU has digits 1..5 and h/d/g letters) does not change the colour in Flat
+        let grid = g.get(Icon::Cpu, 16).expect("grid");
+        let px = sprite(grid, false, 100, &flat);
+        let mut rgbs = std::collections::HashSet::new();
+        for (&c, &p) in grid.a.iter().zip(&px) {
+            if matches!(c, b'#' | b'+' | b':' | b'=' | b'-') {
+                assert_eq!(p & 0xFFFFFF, 0x808080);
+            }
+            if c == b'o' {
+                rgbs.insert(p & 0xFFFFFF);
+            }
+        }
+        assert_eq!(rgbs, std::collections::HashSet::from([0x3030FF]));
+        // the timer in Flat: every drawn pixel is the line or the fill colour
+        let tg = g.get(Icon::Timer, 24).expect("grid");
+        for (&c, &p) in tg.a.iter().zip(&timer(24, 60, &flat)) {
+            match c {
+                b'o' if p != 0 => assert_eq!(p & 0xFFFFFF, 0x3030FF),
+                b'#' | b'+' | b':' | b'=' | b'-' => assert_eq!(p & 0xFFFFFF, 0x808080),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn fr_2_ac10_render_places_sprite_on_t_by_t_canvas() {
+        let g = pro();
+        for t in [16u32, 17, 28, 40, 64] {
+            for icon in [Icon::Cpu, Icon::Timer] {
+                let px = render(&g, icon, t, 50, &PAINT).expect("t >= 16");
+                assert_eq!(px.len(), (t * t) as usize);
+                let f = fit(t).expect("t >= 16");
+                let want = place(
+                    &sprite(
+                        g.get(icon, f.s).expect("grid"),
+                        icon == Icon::Timer,
+                        50,
+                        &PAINT,
+                    ),
+                    f,
+                    t,
+                );
+                assert_eq!(px, want);
+                assert_eq!(px, render(&g, icon, t, 50, &PAINT).expect("again"));
+                let (t, m, used) = (t as usize, f.margin as usize, (f.s * f.k) as usize);
+                for y in 0..t {
+                    for x in 0..t {
+                        if y < m || x < m || y >= m + used || x >= m + used {
+                            assert_eq!(px[y * t + x], 0, "t {t} ({x},{y})");
+                        }
+                    }
+                }
+            }
+        }
+        // 28 px: 24 grid, margin 2, no scaling; 40 px: 20 grid scaled x2
+        let px = render(&g, Icon::Cpu, 28, 0, &PAINT).expect("28");
+        let s24 = sprite(g.get(Icon::Cpu, 24).expect("grid"), false, 0, &PAINT);
+        assert_eq!(px[(2 + 5) * 28 + 2 + 7], s24[5 * 24 + 7]);
+        let px = render(&g, Icon::Cpu, 40, 0, &PAINT).expect("40");
+        let s20 = sprite(g.get(Icon::Cpu, 20).expect("grid"), false, 0, &PAINT);
+        assert_eq!(px[11 * 40 + 9], s20[5 * 20 + 4]);
+    }
+
+    #[test]
+    fn fr_2_ac10_render_below_16_is_none() {
+        assert_eq!(render(&pro(), Icon::Cpu, 15, 50, &PAINT), None);
     }
 
     /// The script's float rule (`fill_map`) for rows icons; level is exact (0, .25, .5, .75, 1).
