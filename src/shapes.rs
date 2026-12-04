@@ -358,13 +358,170 @@ pub fn shape_picture(kind: Kind, level: u8, size: u32, style: &Style) -> Option<
     Some(out)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Vector drawing (24 px and above)
+//
+// Shapes are designed on a 32-unit square and sampled at the pixel centres of the exact icon size
+// (`k` = pixels per unit). Every layer is a signed distance `d` (negative inside), its coverage is
+// `clamp(0.5 - d·k, 0, 1)`, layers are composited "over" in straight alpha.
+
+/// Outline width in units: 6 % of the icon, never thinner than one pixel.
+const OUTLINE_FRAC: f32 = 0.06;
+const UNITS: f32 = 32.0;
+
+/// Smallest size drawn by code; below it the pictures are used.
+pub const VECTOR_MIN_SIZE: u32 = 24;
+
+struct Ctx<'a> {
+    k: f32,
+    /// Outline width in units.
+    w: f32,
+    size: u32,
+    level: u8,
+    style: &'a Style,
+    /// Pixel centre in units.
+    x: f32,
+    y: f32,
+}
+
+impl Ctx<'_> {
+    fn cov(&self, d: f32) -> f32 {
+        (0.5 - d * self.k).clamp(0.0, 1.0)
+    }
+
+    /// Track under the fill, then the fill rising from `ybot` to `ytop0` (units) with the level.
+    /// `always` keeps the part below the level-0 waterline lit (the thermometer bulb).
+    fn fill(&self, acc: &mut Acc, region: f32, ytop0: f32, ybot: f32, always: bool) {
+        let c = self.cov(region);
+        acc.add(
+            self.style.track,
+            f32::from((self.style.track >> 24) as u8) / 255.0 * c,
+        );
+        if self.level == 0 && !always {
+            return;
+        }
+        let ytop = ybot + (ytop0 - ybot) * f32::from(self.level.min(100)) / 100.0;
+        let up = if self.level >= 100 {
+            1.0
+        } else {
+            self.cov(ytop - self.y)
+        };
+        acc.add(self.style.fill, c * up);
+    }
+
+    fn outline(&self, acc: &mut Acc, d: f32) {
+        acc.add(self.style.outline, self.cov(d));
+    }
+}
+
+/// Straight-alpha accumulator (0xAARRGGBB).
+struct Acc(u32);
+
+impl Acc {
+    /// Puts `rgb` (the top byte is ignored) over the pixel with opacity `a` (0–1).
+    fn add(&mut self, rgb: u32, a: f32) {
+        if a <= 0.0 {
+            return;
+        }
+        let da = (self.0 >> 24) as f32 / 255.0;
+        let oa = a + da * (1.0 - a);
+        let ch = |shift: u32| {
+            let s = ((rgb >> shift) & 0xFF) as f32;
+            let d = ((self.0 >> shift) & 0xFF) as f32;
+            (((s * a + d * da * (1.0 - a)) / oa) + 0.5) as u32
+        };
+        let alpha = (oa * 255.0 + 0.5) as u32;
+        self.0 = alpha << 24 | ch(16) << 16 | ch(8) << 8 | ch(0);
+    }
+}
+
+/// Rounded box of half size (`hx`, `hy`) and corner radius `r` around the origin.
+fn rbox(px: f32, py: f32, hx: f32, hy: f32, r: f32) -> f32 {
+    let (qx, qy) = (px.abs() - hx + r, py.abs() - hy + r);
+    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
+}
+
+fn cpu(c: &Ctx, acc: &mut Acc) {
+    let (x, y) = (c.x - 16.0, c.y - 16.0);
+    let body = rbox(x, y, 9.0, 9.0, 2.5);
+    let n = if c.size >= 40 { 5 } else { 4 };
+    let step = 12.0 / (n - 1) as f32;
+    // Die: a square with a cut corner (the key), the fill rises inside it.
+    let w2 = c.w * 0.6;
+    let die =
+        rbox(x, y, 5.0, 5.0, 0.8).max((-10.0 + 3.0 - (x + y)) * std::f32::consts::FRAC_1_SQRT_2);
+    c.fill(acc, die + w2, 16.0 - 5.0 + w2, 16.0 + 5.0 - w2, false);
+    let mut ol = body.max(-body - c.w).min(die.max(-die - w2));
+    for i in 0..n {
+        let t = (i as f32 - (n - 1) as f32 / 2.0) * step;
+        ol = ol.min(rbox(x - t, y.abs() - 10.0, 0.9, 2.0, 0.4));
+        ol = ol.min(rbox(x.abs() - 10.0, y - t, 2.0, 0.9, 0.4));
+    }
+    c.outline(acc, ol);
+}
+
+fn ram(c: &Ctx, acc: &mut Acc) {
+    let (x, y) = (c.x - 16.0, c.y - 14.0);
+    // Board with the key notch cut out of the bottom edge.
+    let notch = rbox(x - 1.0, y - 6.5, 1.0, 1.6, 0.4);
+    let board = rbox(x, y, 13.0, 6.5, 1.5).max(-notch);
+    // Four chips: the fill rises inside them.
+    let mut chips = f32::MAX;
+    for i in 0..4 {
+        chips = chips.min(rbox(x - (-8.7 + i as f32 * 5.8), y, 2.1, 3.5, 0.8));
+    }
+    c.fill(acc, chips, 14.0 - 3.5, 14.0 + 3.5, false);
+    c.outline(acc, board.max(-board - c.w));
+    // Gold contacts under the board, two groups around the notch.
+    let mut pads = f32::MAX;
+    for cx in [-9.5, -6.3, -3.1, 5.0, 8.2, 11.4] {
+        pads = pads.min(rbox(x - cx, y - 8.0, 1.0, 1.75, 0.3));
+    }
+    acc.add(c.style.accent, c.cov(pads));
+}
+
+/// Pixels of `kind` drawn by code for exactly `size`×`size` (never scaled).
+fn vector(kind: Kind, level: u8, size: u32, style: &Style) -> Vec<u32> {
+    let k = size as f32 / UNITS;
+    let w = (UNITS * OUTLINE_FRAC).max(1.0 / k);
+    let mut c = Ctx {
+        k,
+        w,
+        size,
+        level,
+        style,
+        x: 0.0,
+        y: 0.0,
+    };
+    let mut out = Vec::with_capacity((size * size) as usize);
+    for py in 0..size {
+        for px in 0..size {
+            c.x = (px as f32 + 0.5) / k;
+            c.y = (py as f32 + 0.5) / k;
+            let mut acc = Acc(0);
+            match kind {
+                Kind::Cpu => cpu(&c, &mut acc),
+                Kind::Ram => ram(&c, &mut acc),
+                _ => {}
+            }
+            out.push(acc.0);
+        }
+    }
+    out
+}
+
 /// Pixels (ARGB, straight alpha, row-major `size`×`size`) of `kind` filled to `level` (0–100).
 /// `None` below `MIN_SIZE`.
 pub fn shape(kind: Kind, level: u8, size: u32, style: &Style) -> Option<Vec<u32>> {
     if size < MIN_SIZE {
         return None;
     }
-    shape_picture(kind, level, size, style)
+    let level = level.min(100);
+    if size < VECTOR_MIN_SIZE {
+        shape_picture(kind, level, size, style)
+    } else {
+        Some(vector(kind, level, size, style))
+    }
 }
 
 #[cfg(test)]
@@ -490,5 +647,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    const VECTOR_SIZES: [u32; 8] = [24, 28, 30, 32, 36, 40, 48, 64];
+
+    #[test]
+    fn fr_2_ac10_vector_buffer_size_corner_and_determinism() {
+        for kind in [Kind::Cpu, Kind::Ram] {
+            for size in VECTOR_SIZES {
+                let a = shape(kind, 50, size, &STYLE).expect("vector");
+                assert_eq!(a.len(), (size * size) as usize, "{kind:?} {size}");
+                assert_eq!(a[0], 0, "{kind:?} {size} corner");
+                assert_eq!(a, shape(kind, 50, size, &STYLE).expect("vector"));
+            }
+        }
+    }
+
+    #[test]
+    fn fr_2_ac10_vector_level_changes_the_picture() {
+        for kind in [Kind::Cpu, Kind::Ram] {
+            for size in VECTOR_SIZES {
+                let lo = shape(kind, 0, size, &STYLE).expect("vector");
+                let hi = shape(kind, 100, size, &STYLE).expect("vector");
+                assert_ne!(lo, hi, "{kind:?} {size}");
+                let mid = shape(kind, 50, size, &STYLE).expect("vector");
+                assert_ne!(lo, mid);
+                assert_ne!(mid, hi);
+            }
+        }
+    }
+
+    #[test]
+    fn fr_2_ac10_vector_fill_colour_appears_only_with_level() {
+        let fill = STYLE.fill;
+        let has_fill = |px: &[u32]| px.iter().any(|&p| p >> 24 == 0xFF && p & 0xFF_FFFF == fill);
+        for kind in [Kind::Cpu, Kind::Ram] {
+            assert!(!has_fill(&shape(kind, 0, 32, &STYLE).expect("vector")));
+            assert!(has_fill(&shape(kind, 100, 32, &STYLE).expect("vector")));
+        }
+    }
+
+    #[test]
+    fn fr_2_ac10_over_keeps_straight_alpha() {
+        let mut a = Acc(0);
+        a.add(0xFF_0000, 0.5);
+        assert_eq!(a.0, 0x80FF_0000);
+        a.add(0xFF_0000, 1.0);
+        assert_eq!(a.0, 0xFFFF_0000);
     }
 }
