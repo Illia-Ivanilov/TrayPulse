@@ -38,7 +38,7 @@ Size: about 1300 added / 1200 deleted lines. Two MRs recommended: (1) T1–T6 (n
 - **Done**: check command green; nothing in the app uses it yet.
 - **Depends on**: –.
 
-### S3D-T2 – Size selection and placement (FR-2 AC10)
+### S3D-T2 – Size selection and placement (FR-2 AC10) – DONE
 - **Files**: `src/grids.rs`.
 - **What**: `#[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Fit { pub s: u32, pub k: u32, pub margin: u32 }`; `pub fn fit(t: u32) -> Option<Fit>` (rule above); `pub fn place(sprite: &[u32], fit: Fit, t: u32) -> Vec<u32>` – nearest-neighbour ×`k`, centred on a transparent `t×t` canvas.
 - **Tests**: table for every `T` in 16..=64 → `(s, k, margin)`, at least the user's examples spelled out: 16 → (16,1,0), 17/18/19 → (16,1,0/1/1), 20 → (20,1,0), 28 → (24,1,2), 32 → (32,1,0), 40 → (20,2,0), 48 → (24,2,0), 60 → (20,3,0), 64 → (32,2,0); `fit(15)` and `fit(0)` are `None`; `place` of a 2×2 sprite with `k = 2` in a 5×5 canvas puts each source pixel in a 2×2 block at offset 0, the last row/column stays transparent.

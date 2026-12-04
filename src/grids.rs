@@ -67,6 +67,53 @@ impl Grids {
     }
 }
 
+/// Grid size `s`, integer scale `k` and the margin (left/top) on a `t`-pixel canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fit {
+    pub s: u32,
+    pub k: u32,
+    pub margin: u32,
+}
+
+/// Picks the grid size and scale maximising `s*k <= t`; ties go to the larger grid.
+/// The odd extra pixel goes right/bottom. `None` below the smallest grid.
+pub fn fit(t: u32) -> Option<Fit> {
+    let mut best: Option<Fit> = None;
+    for s in SIZES {
+        let k = t / s;
+        if k >= 1 && best.is_none_or(|b| s * k >= b.s * b.k) {
+            best = Some(Fit {
+                s,
+                k,
+                margin: (t - s * k) / 2,
+            });
+        }
+    }
+    best
+}
+
+/// Scales an `s*s` sprite by `k` (nearest neighbour) and centres it on a transparent `t*t` canvas.
+pub fn place(sprite: &[u32], fit: Fit, t: u32) -> Vec<u32> {
+    let (s, k, m, t) = (
+        fit.s as usize,
+        fit.k as usize,
+        fit.margin as usize,
+        t as usize,
+    );
+    let mut canvas = vec![0u32; t * t];
+    for y in 0..s * k {
+        for x in 0..s * k {
+            if let (Some(&p), Some(c)) = (
+                sprite.get((y / k) * s + x / k),
+                canvas.get_mut((m + y) * t + m + x),
+            ) {
+                *c = p;
+            }
+        }
+    }
+    canvas
+}
+
 fn err(line: usize, reason: &'static str) -> Error {
     Error::Grid { line, reason }
 }
@@ -348,6 +395,83 @@ mod tests {
     fn fr_2_ac10_missing_icon_size_is_rejected() {
         // drop all of CPU 20 (A and B)
         assert!(matches!(parse(&cut(71, 113)), Err(Error::Grid { .. })));
+    }
+
+    #[test]
+    fn fr_2_ac10_fit_table() {
+        let f = |s, k, margin| Some(Fit { s, k, margin });
+        let table = [
+            (16, f(16, 1, 0)),
+            (17, f(16, 1, 0)),
+            (18, f(16, 1, 1)),
+            (19, f(16, 1, 1)),
+            (20, f(20, 1, 0)),
+            (24, f(24, 1, 0)),
+            (28, f(24, 1, 2)),
+            (31, f(24, 1, 3)),
+            (32, f(32, 1, 0)),
+            (33, f(32, 1, 0)),
+            (36, f(32, 1, 2)),
+            (40, f(20, 2, 0)),
+            (47, f(20, 2, 3)),
+            (48, f(24, 2, 0)),
+            (60, f(20, 3, 0)),
+            (64, f(32, 2, 0)),
+        ];
+        for (t, want) in table {
+            assert_eq!(fit(t), want, "t = {t}");
+        }
+        // every size in 16..=64 fits inside the canvas with a symmetric margin
+        for t in 16..=64 {
+            let r = fit(t).expect("t >= 16");
+            let used = r.s * r.k;
+            assert!(used <= t && t - used - r.margin >= r.margin);
+            assert!(t - used - 2 * r.margin <= 1);
+        }
+    }
+
+    #[test]
+    fn fr_2_ac10_fit_below_16_is_none() {
+        assert_eq!(fit(15), None);
+        assert_eq!(fit(0), None);
+    }
+
+    #[test]
+    fn fr_2_ac10_place_scales_and_leaves_transparent_edge() {
+        let fit = Fit {
+            s: 2,
+            k: 2,
+            margin: 0,
+        };
+        let out = place(&[1, 2, 3, 4], fit, 5);
+        #[rustfmt::skip]
+        let want = [
+            1, 1, 2, 2, 0,
+            1, 1, 2, 2, 0,
+            3, 3, 4, 4, 0,
+            3, 3, 4, 4, 0,
+            0, 0, 0, 0, 0,
+        ];
+        assert_eq!(out, want);
+    }
+
+    #[test]
+    fn fr_2_ac10_place_centres_with_margin() {
+        let fit = Fit {
+            s: 2,
+            k: 1,
+            margin: 1,
+        };
+        let out = place(&[7, 8, 9, 10], fit, 5); // margin 1 left/top, 2 right/bottom
+        #[rustfmt::skip]
+        let want = [
+            0, 0, 0, 0, 0,
+            0, 7, 8, 0, 0,
+            0, 9, 10, 0, 0,
+            0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0,
+        ];
+        assert_eq!(out, want);
     }
 
     #[test]
