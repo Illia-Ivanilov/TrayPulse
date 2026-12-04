@@ -44,7 +44,7 @@ Size: about 1300 added / 1200 deleted lines. Two MRs recommended: (1) T1–T6 (n
 - **Tests**: table for every `T` in 16..=64 → `(s, k, margin)`, at least the user's examples spelled out: 16 → (16,1,0), 17/18/19 → (16,1,0/1/1), 20 → (20,1,0), 28 → (24,1,2), 32 → (32,1,0), 40 → (20,2,0), 48 → (24,2,0), 60 → (20,3,0), 64 → (32,2,0); `fit(15)` and `fit(0)` are `None`; `place` of a 2×2 sprite with `k = 2` in a 5×5 canvas puts each source pixel in a 2×2 block at offset 0, the last row/column stays transparent.
 - **Depends on**: T1.
 
-### S3D-T3 – PRO colour tables, paint, overrides (FR-2 AC11)
+### S3D-T3 – PRO colour tables, paint, overrides (FR-2 AC11) – DONE
 - **Files**: `src/theme.rs`, `src/grids.rs` (`Paint` only).
 - **What**:
   - `grids.rs`: `#[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct Paint { pub outline: [u32; 5], pub fill: Option<[u32; 4]>, pub bolt: u32 }` – 0xRRGGBB; outline digit 1..5, fill `n h d g`; `fill: None` = no data (empty silhouette).

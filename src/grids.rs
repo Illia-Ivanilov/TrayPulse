@@ -18,6 +18,15 @@ pub enum Icon {
     Timer,
 }
 
+/// Colours (0xRRGGBB) for one icon: outline digits 1..5, fill letters `n h d g` (`None` = no data,
+/// empty silhouette) and the bolt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Paint {
+    pub outline: [u32; 5],
+    pub fill: Option<[u32; 4]>,
+    pub bolt: u32,
+}
+
 const ICONS: [Icon; 6] = [
     Icon::Cpu,
     Icon::Ram,
