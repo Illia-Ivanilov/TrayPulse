@@ -15,6 +15,11 @@ pub const MIN_MOUSE_S: u32 = 10;
 pub const MAX_MOUSE_S: u32 = 600;
 pub const MAX_TIMER_MIN: u32 = 999;
 pub const MAX_TIMERS: usize = 10;
+/// Status-colour thresholds: percentages and GPU degrees Celsius (FR-11).
+pub const MIN_PERCENT: u32 = 1;
+pub const MAX_PERCENT: u32 = 100;
+pub const MIN_TEMP_C: u32 = 30;
+pub const MAX_TEMP_C: u32 = 120;
 
 const DEFAULT_TIMERS: [u32; 6] = [5, 10, 15, 25, 45, 60];
 
@@ -26,6 +31,14 @@ pub struct Config {
     pub gpu_interval_s: u32,
     pub mouse_interval_s: u32,
     pub timer_minutes: Vec<u32>,
+    /// CPU load above this turns the digits orange, above `cpu_crit` red (strictly greater).
+    pub cpu_warn: u32,
+    pub cpu_crit: u32,
+    /// Same for the GPU temperature in °C.
+    pub gpu_warn: u32,
+    pub gpu_crit: u32,
+    /// Mouse battery below this is red (strictly less).
+    pub mouse_low: u32,
     pub icons: Icons,
 }
 
@@ -43,6 +56,11 @@ impl Default for Config {
             gpu_interval_s: 2,
             mouse_interval_s: 60,
             timer_minutes: DEFAULT_TIMERS.to_vec(),
+            cpu_warn: 90,
+            cpu_crit: 95,
+            gpu_warn: 80,
+            gpu_crit: 90,
+            mouse_low: 20,
             icons: Icons::default(),
         }
     }
@@ -78,6 +96,17 @@ impl Config {
         if self.timer_minutes.is_empty() {
             self.timer_minutes = DEFAULT_TIMERS.to_vec();
         }
+        self.cpu_warn = self.cpu_warn.clamp(MIN_PERCENT, MAX_PERCENT);
+        self.cpu_crit = self
+            .cpu_crit
+            .clamp(MIN_PERCENT, MAX_PERCENT)
+            .max(self.cpu_warn);
+        self.gpu_warn = self.gpu_warn.clamp(MIN_TEMP_C, MAX_TEMP_C);
+        self.gpu_crit = self
+            .gpu_crit
+            .clamp(MIN_TEMP_C, MAX_TEMP_C)
+            .max(self.gpu_warn);
+        self.mouse_low = self.mouse_low.clamp(MIN_PERCENT, MAX_PERCENT);
         self
     }
 }
@@ -309,6 +338,57 @@ mod tests {
     }
 
     #[test]
+    fn fr_11_ac2_threshold_defaults() {
+        let c = Config::default();
+        assert_eq!((c.cpu_warn, c.cpu_crit), (90, 95));
+        assert_eq!((c.gpu_warn, c.gpu_crit), (80, 90));
+        assert_eq!(c.mouse_low, 20);
+    }
+
+    #[test]
+    fn fr_11_ac2_thresholds_from_file_and_partial() {
+        let c = parse("cpu_warn = 70\ngpu_crit = 100").expect("ok");
+        assert_eq!((c.cpu_warn, c.cpu_crit), (70, 95));
+        assert_eq!((c.gpu_warn, c.gpu_crit), (80, 100));
+        assert_eq!(c.mouse_low, 20);
+        // Round trip keeps changed thresholds, and the plain keys stay before `[icons]`.
+        let c = Config {
+            cpu_warn: 60,
+            cpu_crit: 80,
+            gpu_warn: 70,
+            gpu_crit: 85,
+            mouse_low: 35,
+            ..Config::default()
+        };
+        assert_eq!(parse(&to_toml(&c).expect("ok")).expect("ok"), c);
+    }
+
+    #[test]
+    fn fr_11_ac2_thresholds_clamped() {
+        let c = parse("cpu_warn = 0\ncpu_crit = 500\nmouse_low = 0").expect("ok");
+        assert_eq!((c.cpu_warn, c.cpu_crit, c.mouse_low), (1, 100, 1));
+        let c = parse("gpu_warn = 5\ngpu_crit = 999\nmouse_low = 500").expect("ok");
+        assert_eq!((c.gpu_warn, c.gpu_crit, c.mouse_low), (30, 120, 100));
+        // crit below warn is lifted to warn.
+        let c = parse("cpu_warn = 90\ncpu_crit = 50\ngpu_warn = 85\ngpu_crit = 40").expect("ok");
+        assert_eq!((c.cpu_warn, c.cpu_crit), (90, 90));
+        assert_eq!((c.gpu_warn, c.gpu_crit), (85, 85));
+    }
+
+    #[test]
+    fn fr_11_ac2_clamped_thresholds_are_logged_on_load() {
+        let dir = temp_dir("fr11-clamp");
+        let path = path_in(&dir);
+        fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        fs::write(&path, "cpu_warn = 0").expect("write");
+        let mut lines = Vec::new();
+        let c = load(&path, |l, m| lines.push(format!("{l}: {m}")));
+        assert_eq!(c.cpu_warn, 1);
+        assert_eq!(lines, ["WARN: settings out of range, values clamped"]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn fr_8_ac1_source_intervals_follow_config() {
         let d = Config::default();
         assert_eq!(d.gpu_interval(), Duration::from_secs(2));
@@ -329,6 +409,7 @@ mod tests {
                 cpu: false,
                 ram: true,
             },
+            ..Config::default()
         };
         assert_eq!(parse(&to_toml(&c).expect("ok")).expect("ok"), c);
         let d = Config::default();
