@@ -76,7 +76,7 @@ Size: about 1300 added / 1200 deleted lines. Two MRs recommended: (1) T1–T6 (n
 - **Stop**: show the sheets to the user (especially the 24/32 Flat timer and the 16 px grids). Nothing is wired before the user approves. A 16 px grid that looks wrong is reported, the art is never edited.
 - **Depends on**: T3, T5.
 
-### S3D-T7 – Wire grids into the app, remove the old renderer (FR-2 AC9–AC12)
+### S3D-T7 – Wire grids into the app, remove the old renderer (FR-2 AC9–AC12) – DONE (Private Bytes and idle CPU on a release build still to be measured)
 - **Files**: `src/app.rs`, `src/main.rs`, `src/theme.rs`, `src/text.rs`, `src/error.rs`, `src/shapes.rs` (deleted).
 - **What**:
   - `app.rs`: `Style.shapes: ShapeColors` → `Style.colors: theme::GridColors` (`current_style` uses `grid_colors`); `State.grids: grids::Grids` parsed in `State::new`; `fn kind` → `fn icon(m: Metric, charging: bool) -> grids::Icon` (charging mouse → `MouseCharging`); `draw(metric, text, look, style, grids: &Grids)`: shapes = `grids::render(grids, icon, t, look.level, &style.colors.paint(look.tone, metric == Metric::Timer))`, `None` → `Error::Icon(text::ICON_TOO_SMALL)`, then `render::icon_from_pixels`; `update_look_to` redraw key = `grids::step` of the slot's grid at `fit(size).s` (plus tone and charging, unchanged); `render_all`, `readd`, `restyle_to` pass `&self.grids`. Charging mouse: tone stays `Ok` from `falling`, level is the real battery percent.

@@ -9,10 +9,6 @@ mod render;
 mod font;
 
 #[allow(dead_code)]
-#[path = "../src/shapes.rs"]
-mod shapes;
-
-#[allow(dead_code)]
 #[path = "../src/error.rs"]
 mod error;
 
@@ -164,62 +160,6 @@ fn font_compare(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Preview colours per theme: (green, yellow, red, blue, outline, track, gold).
-struct Palette {
-    green: u32,
-    yellow: u32,
-    red: u32,
-    blue: u32,
-    outline: u32,
-    track: u32,
-    gold: u32,
-}
-
-const DARK: Palette = Palette {
-    green: 0x6CCB5F,
-    yellow: 0xF2C94C,
-    red: 0xFF6B6B,
-    blue: 0x60A5FA,
-    outline: 0xA6_A6A6,
-    track: 0x40FF_FFFF,
-    gold: 0xD4A82F,
-};
-const LIGHT: Palette = Palette {
-    green: 0x0F7B0F,
-    yellow: 0xA06A00,
-    red: 0xC42B1C,
-    blue: 0x0F5FB8,
-    outline: 0x59_5959,
-    track: 0x4000_0000,
-    gold: 0xA67C00,
-};
-
-const LEVELS: [u8; 5] = [0, 25, 50, 75, 100];
-const COLUMNS: [(shapes::Kind, bool); 6] = [
-    (shapes::Kind::Cpu, false),
-    (shapes::Kind::Ram, false),
-    (shapes::Kind::Gpu, false),
-    (shapes::Kind::Mouse, false),
-    (shapes::Kind::Mouse, true),
-    (shapes::Kind::Timer, false),
-];
-
-/// Preview thresholds (not the app's): load above 60 yellow, above 85 red; mouse at or below 40
-/// yellow, at or below 20 red; charging and the timer have their own colour.
-fn tone(p: &Palette, kind: shapes::Kind, charging: bool, level: u8) -> u32 {
-    use shapes::Kind::*;
-    match kind {
-        Timer => p.blue,
-        Mouse if charging => p.green,
-        Mouse if level <= 20 => p.red,
-        Mouse if level <= 40 => p.yellow,
-        Mouse => p.green,
-        _ if level > 85 => p.red,
-        _ if level > 60 => p.yellow,
-        _ => p.green,
-    }
-}
-
 /// 3x5 letters for the sheet labels.
 fn label_glyph(c: char) -> [&'static str; 5] {
     match c {
@@ -247,82 +187,6 @@ fn scale_wh(px: &[u32], w: usize, h: usize, f: usize) -> Vec<u32> {
     (0..w * f * h * f)
         .map(|i| px[(i / (w * f) / f) * w + (i % (w * f)) / f])
         .collect()
-}
-
-/// One sheet: rows are levels 0, 25, 50, 75, 100, columns CPU, RAM, GPU, mouse, mouse on the dock,
-/// timer. `picture` forces the picture drawing (at 24 px the 20 px picture centred).
-fn shapes_sheet(
-    size: u32,
-    p: &Palette,
-    bg: u32,
-    picture: bool,
-    label: &str,
-) -> Result<(Vec<u32>, usize, usize), Box<dyn std::error::Error>> {
-    const PAD: usize = 4;
-    const LABEL_H: usize = 8;
-    let s = size as usize;
-    let top = if label.is_empty() { 0 } else { LABEL_H };
-    let w = COLUMNS.len() * (s + PAD) + PAD;
-    let h = top + LEVELS.len() * (s + PAD) + PAD;
-    let mut img = vec![bg; w * h];
-    for (i, ch) in label.chars().enumerate() {
-        for (y, row) in label_glyph(ch).iter().enumerate() {
-            for (x, c) in row.bytes().enumerate() {
-                if c == b'#' {
-                    img[(1 + y) * w + PAD + i * 4 + x] = p.outline;
-                }
-            }
-        }
-    }
-    for (ci, &(kind, charging)) in COLUMNS.iter().enumerate() {
-        for (ri, &level) in LEVELS.iter().enumerate() {
-            let style = shapes::Style {
-                fill: tone(p, kind, charging, level),
-                outline: p.outline,
-                track: p.track,
-                accent: p.gold,
-                charging,
-            };
-            let px = if picture {
-                shapes::shape_picture(kind, level, size, &style)
-            } else {
-                shapes::shape(kind, level, size, &style)
-            }
-            .ok_or("no shape for this size")?;
-            let tile = render::on_background(&px, bg);
-            for y in 0..s {
-                let at = (top + PAD + ri * (s + PAD) + y) * w + PAD + ci * (s + PAD);
-                img[at..at + s].copy_from_slice(&tile[y * s..(y + 1) * s]);
-            }
-        }
-    }
-    Ok((img, w, h))
-}
-
-fn shapes_sheets(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    for size in [16u32, 20, 24, 28, 32, 40, 48, 64] {
-        // At 24 px both drawings are shown and labelled (VEC / PIC); the app draws one of them.
-        let variants: &[(&str, bool, &str)] = if size == 24 {
-            &[("", false, "VEC"), ("-picture", true, "PIC")]
-        } else {
-            &[("", false, "")]
-        };
-        for &(suffix, picture, label) in variants {
-            for (theme, pal, bg) in [("dark", &DARK, BLACK), ("light", &LIGHT, WHITE)] {
-                let (img, w, h) = shapes_sheet(size, pal, bg, picture, label)?;
-                let name = format!("shapes-sheet-{size}{suffix}-{theme}");
-                write_png_wh(&dir.join(format!("{name}.png")), &img, w, h)?;
-                let big = scale_wh(&img, w, h, SCALE);
-                write_png_wh(
-                    &dir.join(format!("{name}-x{SCALE}.png")),
-                    &big,
-                    w * SCALE,
-                    h * SCALE,
-                )?;
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Preview-only status rule of the PRO header (the app uses config thresholds): loads 25/50 green,
@@ -496,7 +360,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     grids_sheets(dir)?;
     font_compare(dir)?;
     font_sheets(dir)?;
-    shapes_sheets(dir)?;
     for (text, name) in [
         ("7", "7"),
         ("42", "42"),

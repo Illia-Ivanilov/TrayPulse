@@ -5,11 +5,9 @@ mod autostart;
 mod config;
 mod error;
 mod font;
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
 mod grids;
 mod log;
 mod render;
-mod shapes;
 mod sources;
 mod text;
 mod theme;

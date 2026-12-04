@@ -147,7 +147,6 @@ fn row_fill(n: usize, level: u8) -> (usize, u8) {
 
 /// Redraw key: equal keys give equal sprites. Rows icons: `full * 3 + fraction index` of the
 /// row fill; ring: `level`.
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
 pub fn step(grid: &Grid, ring: bool, level: u8) -> u16 {
     if ring {
         return u16::from(level.min(100));
@@ -190,7 +189,6 @@ fn ring_alpha(c: u8) -> u8 {
 
 /// Straight-alpha ARGB sprite (`size*size`) of one grid. `level` 0..=100; `paint.fill` `None` is
 /// the empty silhouette. `ring = true` fills `o` cells by angle (timer, no top-row highlight).
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
 pub fn sprite(grid: &Grid, ring: bool, level: u8, paint: &Paint) -> Vec<u32> {
     let s = grid.size as usize;
     let rows = o_rows(grid);
@@ -268,7 +266,6 @@ pub fn sprite(grid: &Grid, ring: bool, level: u8, paint: &Paint) -> Vec<u32> {
 }
 
 /// Pixels of `icon` on a `t*t` canvas: fit, sprite (ring for the timer), place. `None` below 16.
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
 pub fn render(grids: &Grids, icon: Icon, t: u32, level: u8, paint: &Paint) -> Option<Vec<u32>> {
     let fit = fit(t)?;
     let grid = grids.get(icon, fit.s)?;

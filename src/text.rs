@@ -9,6 +9,8 @@ pub const MENU_EXIT: &str = "Выход";
 pub const MENU_CPU: &str = "CPU";
 pub const MENU_RAM: &str = "RAM";
 pub const MENU_SHAPES: &str = "Фигуры";
+/// Shown when the tray icon size is below the smallest pixel grid.
+pub const ICON_TOO_SMALL: &str = "Значок меньше 16 пикселей";
 pub const MENU_AUTOSTART: &str = "Автозапуск";
 
 /// Timer items of the context menu.

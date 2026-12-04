@@ -17,6 +17,8 @@ pub enum Error {
         line: usize,
         reason: &'static str,
     },
+    /// A tray icon cannot be drawn; the text is the Russian reason from `text.rs`.
+    Icon(&'static str),
 }
 
 impl fmt::Display for Error {
@@ -28,6 +30,7 @@ impl fmt::Display for Error {
             Error::Io(e) => write!(f, "io error: {e}"),
             Error::Config(e) => write!(f, "config error: {e}"),
             Error::Grid { line, reason } => write!(f, "grid error at line {line}: {reason}"),
+            Error::Icon(e) => write!(f, "icon error: {e}"),
         }
     }
 }

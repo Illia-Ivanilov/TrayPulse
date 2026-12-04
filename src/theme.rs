@@ -74,73 +74,9 @@ pub fn gpu_level(t: Option<u32>, min: u32, max: u32) -> u8 {
     ((above * 100 + span / 2) / span).min(100) as u8
 }
 
-/// Colours of shape icons for one theme (0xRRGGBB; `track` is 0xAARRGGBB).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ShapeColors {
-    pub ok: u32,
-    pub warn: u32,
-    pub crit: u32,
-    pub timer: u32,
-    pub outline: u32,
-    pub track: u32,
-    /// RAM contacts.
-    pub accent: u32,
-}
-
-/// Approved preview values (`examples/dump_icons.rs`).
-pub const SHAPES_DARK: ShapeColors = ShapeColors {
-    ok: 0x6CCB5F,
-    warn: 0xF2C94C,
-    crit: 0xFF6B6B,
-    timer: 0x60A5FA,
-    outline: 0xA6_A6A6,
-    track: 0x40FF_FFFF,
-    accent: 0xD4A82F,
-};
-pub const SHAPES_LIGHT: ShapeColors = ShapeColors {
-    ok: 0x0F7B0F,
-    warn: 0xA06A00,
-    crit: 0xC42B1C,
-    timer: 0x0F5FB8,
-    outline: 0x59_5959,
-    track: 0x4000_0000,
-    accent: 0xA67C00,
-};
-
-/// Shape colours for the theme (unknown = dark) with the user's overrides applied.
-pub fn shape_colors(
-    light: Option<u32>,
-    dark_over: &crate::config::Palette,
-    light_over: &crate::config::Palette,
-) -> ShapeColors {
-    let (mut c, o) = match light {
-        Some(0) | None => (SHAPES_DARK, dark_over),
-        Some(_) => (SHAPES_LIGHT, light_over),
-    };
-    c.ok = o.ok.unwrap_or(c.ok);
-    c.warn = o.warn.unwrap_or(c.warn);
-    c.crit = o.crit.unwrap_or(c.crit);
-    c.timer = o.timer.unwrap_or(c.timer);
-    c
-}
-
-impl ShapeColors {
-    /// Fill colour for a tone; no value is the neutral outline grey.
-    pub fn fill(&self, tone: Tone) -> u32 {
-        match tone {
-            Tone::None => self.outline,
-            Tone::Ok => self.ok,
-            Tone::Warn => self.warn,
-            Tone::Crit => self.crit,
-            Tone::Timer => self.timer,
-        }
-    }
-}
-
 /// Grid icon colours for one theme (0xRRGGBB), the PRO tables of `assets/icons/TrayPulse grids PRO.txt`.
 /// Outline rows: None, Ok, Warn, Crit (digits 1..5); fill rows: Ok, Warn, Crit (`n h d g`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
 pub struct GridColors {
     pub outline: [[u32; 5]; 4],
     pub fill: [[u32; 4]; 3],
@@ -149,7 +85,6 @@ pub struct GridColors {
     pub bolt: u32,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
 pub const GRID_DARK: GridColors = GridColors {
     outline: [
         [0xC6C6C6, 0xB7B7B7, 0xA8A8A8, 0x8B8B8B, 0x6D6D6D],
@@ -167,7 +102,6 @@ pub const GRID_DARK: GridColors = GridColors {
     bolt: 0xF2F2F2,
 };
 
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
 pub const GRID_LIGHT: GridColors = GridColors {
     outline: [
         [0x9C9C9C, 0x818181, 0x666666, 0x545454, 0x424242],
@@ -186,7 +120,6 @@ pub const GRID_LIGHT: GridColors = GridColors {
 };
 
 /// Per-channel mix `a*(1-t) + b*t`, rounded half to even like Python's `round`.
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
 pub fn mix(a: u32, b: u32, t: f64) -> u32 {
     let ch = |s: u32| {
         let (x, y) = (f64::from((a >> s) & 0xFF), f64::from((b >> s) & 0xFF));
@@ -196,7 +129,6 @@ pub fn mix(a: u32, b: u32, t: f64) -> u32 {
 }
 
 /// Outline 1..5 and fill `n h d g` derived from the fill colour `n` (the script's formulas).
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
 pub fn derive(n: u32, none: [u32; 5]) -> ([u32; 5], [u32; 4]) {
     (
         none.map(|g| mix(g, n, 0.3)),
@@ -211,7 +143,6 @@ pub fn derive(n: u32, none: [u32; 5]) -> ([u32; 5], [u32; 4]) {
 
 impl GridColors {
     /// Paint for a tone. Shaded: the table row; Flat: one line colour, one fill colour.
-    #[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
     pub fn paint(&self, tone: Tone, flat: bool) -> Paint {
         let bolt = self.bolt;
         let n = match tone {
@@ -249,7 +180,6 @@ impl GridColors {
 
 /// Grid colours for the theme (unknown = dark); an override of `ok` / `warn` / `crit` sets fill `n`
 /// and derives the other eight colours of that status, `timer` replaces the timer colour.
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
 pub fn grid_colors(
     light: Option<u32>,
     dark_over: &crate::config::Palette,
@@ -348,71 +278,6 @@ mod tests {
         assert_eq!(g(Some(91)), 100);
         assert_eq!(g(None), 0);
         assert_eq!(gpu_level(Some(u32::MAX), 30, 90), 100);
-    }
-
-    #[test]
-    fn fr_2_ac11_fill_per_tone() {
-        let c = SHAPES_DARK;
-        assert_eq!(c.fill(Tone::None), c.outline);
-        assert_eq!(c.fill(Tone::Ok), c.ok);
-        assert_eq!(c.fill(Tone::Warn), c.warn);
-        assert_eq!(c.fill(Tone::Crit), c.crit);
-        assert_eq!(c.fill(Tone::Timer), c.timer);
-    }
-
-    #[test]
-    fn fr_2_ac11_overrides_replace_given_fields_for_their_theme() {
-        use crate::config::Palette;
-        let none = Palette::default();
-        assert_eq!(shape_colors(Some(0), &none, &none), SHAPES_DARK);
-        assert_eq!(shape_colors(None, &none, &none), SHAPES_DARK);
-        assert_eq!(shape_colors(Some(1), &none, &none), SHAPES_LIGHT);
-        let o = Palette {
-            warn: Some(0x123456),
-            timer: Some(0xABCDEF),
-            ..Palette::default()
-        };
-        let d = shape_colors(Some(0), &o, &none);
-        assert_eq!(
-            d,
-            ShapeColors {
-                warn: 0x123456,
-                timer: 0xABCDEF,
-                ..SHAPES_DARK
-            }
-        );
-        assert_eq!(shape_colors(Some(1), &o, &none), SHAPES_LIGHT);
-        let l = shape_colors(Some(1), &none, &o);
-        assert_eq!(
-            (l.warn, l.timer, l.ok),
-            (0x123456, 0xABCDEF, SHAPES_LIGHT.ok)
-        );
-    }
-
-    fn luminance(rgb: u32) -> f64 {
-        let ch = |s: u32| {
-            let c = f64::from((rgb >> s) & 0xFF) / 255.0;
-            if c <= 0.03928 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
-    }
-
-    fn contrast(a: u32, b: u32) -> f64 {
-        let (x, y) = (luminance(a), luminance(b));
-        (x.max(y) + 0.05) / (x.min(y) + 0.05)
-    }
-
-    #[test]
-    fn fr_2_ac11_contrast_against_panel() {
-        for (c, bg) in [(SHAPES_DARK, 0x20_2020), (SHAPES_LIGHT, 0xF3_F3F3)] {
-            for fg in [c.ok, c.warn, c.crit, c.timer, c.outline] {
-                assert!(contrast(fg, bg) >= 3.0, "{fg:06X} on {bg:06X}");
-            }
-        }
     }
 
     /// Hex colours `#RRGGBB` of one line of the PRO header (1-based line number).
