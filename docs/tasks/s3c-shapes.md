@@ -6,7 +6,7 @@ Out of scope: letters or digits on silhouettes, animation, hysteresis, a setting
 
 Size: about 1200 changed lines; two MRs if needed: (1) T3–T7 with the preview (no behaviour change in the app), (2) T1, T2, T8–T12.
 
-Status: T1, T2, T3–T9 done (look approved by the user, 24 px uses the vector drawing). Remaining: T10–T12. The former T8 (wiring) is split into T8–T11, the former T9 (docs) is now T12.
+Status: T1, T2, T3–T10 done (look approved by the user, 24 px uses the vector drawing). Remaining: T11–T12. The former T8 (wiring) is split into T8–T11, the former T9 (docs) is now T12.
 
 Rule for every remaining task: from T8 on `Config::default().icon_style` is `Shapes`, so existing `app.rs` tests that check digit pixels or digit redraw counts build their state with a `digits()` config helper (`icon_style: IconStyle::Digits`); new shape tests use the default.
 
@@ -77,7 +77,7 @@ Rule for every remaining task: from T8 on `Config::default().icon_style` is `Sha
 - **Files**: `src/sources/timer.rs`, `src/app.rs`.
 - **What**: `pub fn ring_level(t: &Timer, now: Instant, ring: Duration) -> u8` (pure): countdown = remaining / total in percent, rounded up (0 only when nothing is left; total 0 → 0); stopwatch = (elapsed mod `ring`) / `ring`, rounded down (grows and wraps). `timer_to` passes `Look { level: ring_level(.., stopwatch_ring_min × 60 s), tone: Tone::Timer, charging: false }`.
 - **Tests**: countdown 100 at start, 50 at half, 1 one second before the end, 0 when finished, 100 after reset; zero-length countdown 0; stopwatch 0 stopped, 50 at 30 min with a 60 min ring, back to 0 at 60 min (wrap), 1 just after 61 min; paused value constant; app, shapes mode: stopped timer not redrawn over 120 s (FR-5 AC6), a running 2 min countdown redraws once per distinct `ring_level` value, tone is `Timer`.
-- **Done**: the ring shrinks / grows in the app; check command green.
+- **Done**: the ring shrinks / grows in the app; check command green. **Status: done.**
 - **Depends on**: T8 (independent of T9).
 
 ### S3C-T11 – Menu item «Фигуры» (FR-2 AC9)

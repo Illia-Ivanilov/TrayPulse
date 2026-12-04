@@ -471,12 +471,22 @@ impl State {
                 theme::percent_level(value),
                 theme::falling(value, c.mouse_warn, c.mouse_low, charging),
             ),
-            Metric::Timer => return Look::default(), // ring level: S3C-T10
+            Metric::Timer => return Look::default(), // needs the time: `timer_look`
         };
         Look {
             level,
             tone,
             charging: charging && value.is_some(),
+        }
+    }
+
+    /// Ring level and the timer tone for the timer icon at `now`.
+    fn timer_look(&self, now: Instant) -> Look {
+        let ring = Duration::from_secs(u64::from(self.config.stopwatch_ring_min) * 60);
+        Look {
+            level: timer::ring_level(&self.timer, now, ring),
+            tone: theme::Tone::Timer,
+            charging: false,
         }
     }
 
@@ -603,7 +613,8 @@ impl State {
             ),
         };
         let tip = text::timer_tip(stopwatch, self.timer.is_paused(), &shown);
-        if let Err(e) = self.update_to(Metric::Timer, text, tip, apply) {
+        let look = self.timer_look(now);
+        if let Err(e) = self.update_look_to(Metric::Timer, text, tip, look, apply) {
             log::log("ERROR", &e.to_string());
         }
         finished
@@ -662,6 +673,7 @@ impl State {
 
     /// Shows `text` and `tip` on the metric's icon. No redraw if the text is unchanged, no
     /// `apply` if nothing changed; a hidden slot only stores the values.
+    #[cfg(test)]
     pub fn update_to(
         &mut self,
         metric: Metric,
@@ -1153,6 +1165,58 @@ mod tests {
         state.timer_command(MenuCommand::Stopwatch, t0);
         assert_eq!(state.timer.mode(), Mode::Stopwatch);
         assert!(state.timer.is_running());
+    }
+
+    #[test]
+    fn fr_5_ac6_s3c_t10_stopped_timer_is_not_redrawn() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let t0 = Instant::now();
+        state.timer_to(t0, |_, _, _| Ok(()));
+        let h = state.slots[Metric::Timer as usize].icon.handle();
+        let mut applied = 0;
+        for n in 1..=120 {
+            state.timer_to(t0 + Duration::from_secs(n), |_, _, _| {
+                applied += 1;
+                Ok(())
+            });
+        }
+        assert_eq!(applied, 0);
+        assert_eq!(state.slots[Metric::Timer as usize].icon.handle(), h);
+        assert_eq!(
+            state.slots[Metric::Timer as usize].look.tone,
+            theme::Tone::Timer
+        );
+    }
+
+    #[test]
+    fn s3c_t10_running_countdown_redraws_once_per_ring_step() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let t0 = Instant::now();
+        state.timer = Timer::new(Mode::Countdown(Duration::from_secs(120)));
+        state.timer.toggle(t0);
+        state.timer_to(t0, |_, _, _| Ok(()));
+        assert_eq!(state.slots[Metric::Timer as usize].look.level, 100);
+        let size = u32::try_from(state.style.size).expect("size");
+        let (mut expect, mut redraws) = (0, 0);
+        let mut last = shapes::step(kind(Metric::Timer), 100, size);
+        let mut handle = state.slots[Metric::Timer as usize].icon.handle();
+        for n in 1..=119 {
+            let now = t0 + Duration::from_secs(n);
+            state.timer_to(now, |_, _, _| Ok(()));
+            let look = state.slots[Metric::Timer as usize].look;
+            assert_eq!(look.tone, theme::Tone::Timer);
+            let step = shapes::step(kind(Metric::Timer), look.level, size);
+            expect += u32::from(step != last);
+            last = step;
+            let h = state.slots[Metric::Timer as usize].icon.handle();
+            redraws += u32::from(h != handle);
+            handle = h;
+        }
+        assert_eq!(state.slots[Metric::Timer as usize].look.level, 1);
+        assert!(expect > 1 && expect < 119, "{expect}");
+        assert_eq!(redraws, expect);
     }
 
     #[test]

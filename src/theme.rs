@@ -36,7 +36,6 @@ pub enum Tone {
     Ok,
     Warn,
     Crit,
-    #[cfg_attr(not(test), allow(dead_code))] // wired in S3C-T10
     Timer,
 }
 
