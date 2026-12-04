@@ -68,10 +68,11 @@ Size: about 1300 added / 1200 deleted lines. Two MRs recommended: (1) T1–T6 (n
 - **Tests**: quantisation of coverage at the boundaries: `c` = 2 (< 1/6) → skip, 3 → 1/3, 7 (< 1/2) → 1/3, 8 (= 1/2) → 2/3, 13 (< 5/6) → 2/3, 14 → full (alpha 0/85/85/170/170/255); timer 16, level 25: `o` cell (10,1) filled, (5,1) transparent; level 100 all `o` filled; level 0 none; filled `o` count monotone in level for 16/20/24/32; Flat paint gives one line colour for all outline symbols (only alpha differs) and one fill colour; `render` at `t` = 16, 28, 40, 64 has `t×t` pixels, a transparent margin per `fit` and equals `place(sprite(..))`; `render(.., 15, ..) == None`; deterministic.
 - **Depends on**: T2, T4.
 
-### S3D-T6 – Preview sheets, then STOP (FR-2 AC12)
+### S3D-T6 – Preview sheets, then STOP (FR-2 AC12) – DONE (awaiting the user's approval of the sheets)
 - **Files**: `examples/dump_icons.rs`.
 - **What**: `#[path]` modules `error`, `config`, `theme`, `grids` added, `mod shapes`, the local `Palette`/`DARK`/`LIGHT`/`tone`/old `shapes_sheets` removed. Sheets `target/icons/grids-<s>-<dark|light>.png` and `…-x8.png` for `s` = 16, 20, 24, 32: panel 202020 / F0F0F0; rows CPU, RAM, GPU, mouse, charging mouse (Shaded), timer Shaded, timer Flat; columns no data, 25, 50, 75, 100. Tones by the PRO header rule (preview only): load 25/50 % green, 75 % yellow, 100 % red; mouse 25 % red, 50 % yellow, 75/100 % green; timer `Tone::Timer`; no data `Tone::None`. x1 at grid size and an x8 nearest copy. Digit and font sheets unchanged.
 - **Tests**: none new (example); `cargo run --example dump_icons` writes the 16 files; check command green.
+- **Done note**: also writes `grids-placed-<dark|light>[-x8].png` (T = 28, 40, 48; CPU and Flat timer at 50 %) and checks that every written grid file is non-empty. Next step: the user's approval of the sheets in `target/icons/`; T7 does not start before that.
 - **Stop**: show the sheets to the user (especially the 24/32 Flat timer and the 16 px grids). Nothing is wired before the user approves. A 16 px grid that looks wrong is reported, the art is never edited.
 - **Depends on**: T3, T5.
 
