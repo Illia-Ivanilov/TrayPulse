@@ -164,7 +164,7 @@ const DARK: Palette = Palette {
     yellow: 0xF2C94C,
     red: 0xFF6B6B,
     blue: 0x60A5FA,
-    outline: WHITE,
+    outline: 0xA6_A6A6,
     track: 0x40FF_FFFF,
     gold: 0xD4A82F,
 };
@@ -173,7 +173,7 @@ const LIGHT: Palette = Palette {
     yellow: 0xA06A00,
     red: 0xC42B1C,
     blue: 0x0F5FB8,
-    outline: BLACK,
+    outline: 0x59_5959,
     track: 0x4000_0000,
     gold: 0xA67C00,
 };

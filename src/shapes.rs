@@ -72,8 +72,8 @@ const RAM_16: Art = Art {
         ".#oooooooooooo#.",
         ".#oooooooooooo#.",
         ".##############.",
-        "...#.#.#..#.#.#.",
-        "................",
+        "...c.c.c..c.c.c.",
+        "...c.c.c..c.c.c.",
         "................",
         "................",
         "................",
@@ -124,29 +124,6 @@ const MOUSE_16: Art = Art {
     ],
 };
 
-/// Ring of radius 6, 2 px thick; every `o` is a ring cell, lit by the arc.
-const TIMER_16: Art = Art {
-    base: 0,
-    rows: &[
-        "................",
-        "................",
-        "......oooo......",
-        "....oooooooo....",
-        "...ooo....ooo...",
-        "...oo......oo...",
-        "..oo........oo..",
-        "..oo........oo..",
-        "..oo........oo..",
-        "..oo........oo..",
-        "...oo......oo...",
-        "...ooo....ooo...",
-        "....oooooooo....",
-        "......oooo......",
-        "................",
-        "................",
-    ],
-};
-
 const CPU_20: Art = Art {
     base: 0,
     rows: &[
@@ -190,8 +167,8 @@ const RAM_20: Art = Art {
         ".#oooooooooooooooo#.",
         ".#oooooooooooooooo#.",
         ".##################.",
-        "...#.#.#....#.#.#...",
-        "...#.#.#....#.#.#...",
+        "...c.c.c....c.c.c...",
+        "...c.c.c....c.c.c...",
         "....................",
         "....................",
         "....................",
@@ -200,7 +177,7 @@ const RAM_20: Art = Art {
 };
 
 const GPU_20: Art = Art {
-    base: 4,
+    base: 8,
     rows: &[
         "....................",
         "........####........",
@@ -212,15 +189,15 @@ const GPU_20: Art = Art {
         "........#oo#........",
         "........#oo#........",
         "........#oo#........",
-        "........#oo#........",
-        ".....####oo####.....",
+        ".......##oo##.......",
+        "......#oooooo#......",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
         ".....#oooooooo#.....",
         ".....#oooooooo#.....",
         ".....#oooooooo#.....",
         "......#oooooo#......",
         ".......######.......",
-        "....................",
-        "....................",
         "....................",
     ],
 };
@@ -251,31 +228,8 @@ const MOUSE_20: Art = Art {
     ],
 };
 
-const TIMER_20: Art = Art {
-    base: 0,
-    rows: &[
-        "....................",
-        "....................",
-        ".......oooooo.......",
-        ".....oooooooooo.....",
-        "....oooo....oooo....",
-        "...ooo........ooo...",
-        "...oo..........oo...",
-        "..ooo..........ooo..",
-        "..oo............oo..",
-        "..oo............oo..",
-        "..oo............oo..",
-        "..oo............oo..",
-        "..ooo..........ooo..",
-        "...oo..........oo...",
-        "...ooo........ooo...",
-        "....oooo....oooo....",
-        ".....oooooooooo.....",
-        ".......oooooo.......",
-        "....................",
-        "....................",
-    ],
-};
+/// Bolt of the charging mouse in the pictures (4×5, placed inside the body).
+const BOLT_PIC: [&str; 5] = ["..##", ".##.", "####", ".##.", "##.."];
 
 /// Picture for `kind` at a picture size (16 or 20); `None` for any other size.
 pub fn art(kind: Kind, size: u32) -> Option<&'static Art> {
@@ -284,12 +238,10 @@ pub fn art(kind: Kind, size: u32) -> Option<&'static Art> {
         (16, Kind::Ram) => &RAM_16,
         (16, Kind::Gpu) => &GPU_16,
         (16, Kind::Mouse) => &MOUSE_16,
-        (16, Kind::Timer) => &TIMER_16,
         (20, Kind::Cpu) => &CPU_20,
         (20, Kind::Ram) => &RAM_20,
         (20, Kind::Gpu) => &GPU_20,
         (20, Kind::Mouse) => &MOUSE_20,
-        (20, Kind::Timer) => &TIMER_20,
         _ => return None,
     })
 }
@@ -310,19 +262,15 @@ fn opaque(rgb: u32) -> u32 {
     0xFF00_0000 | (rgb & 0x00FF_FFFF)
 }
 
-/// Clockwise turns (0..1) from 12 o'clock of the cell (x, y) around the centre of a `side` square.
-fn turns(x: usize, y: usize, side: usize) -> f64 {
-    let c = side as f64 / 2.0;
-    let (dx, dy) = (x as f64 + 0.5 - c, y as f64 + 0.5 - c);
-    let t = dx.atan2(-dy) / std::f64::consts::TAU;
-    if t < 0.0 { t + 1.0 } else { t }
-}
-
 /// The picture of `kind` for a canvas of `size` (16–23), centred by whole pixels.
 /// `None` when no picture exists for that size.
 pub fn shape_picture(kind: Kind, level: u8, size: u32, style: &Style) -> Option<Vec<u32>> {
     if size < MIN_SIZE {
         return None;
+    }
+    // The ring has no picture: its arc is anti-aliased at every size (smooth on arcs, unlike text).
+    if kind == Kind::Timer {
+        return Some(vector(kind, level.min(100), size, style));
     }
     // 24 and above only through the preview, which shows the 20 px picture centred.
     let ps = if size >= 20 { 20 } else { 16 };
@@ -342,17 +290,22 @@ pub fn shape_picture(kind: Kind, level: u8, size: u32, style: &Style) -> Option<
         for (x, ch) in row.bytes().enumerate() {
             out[(y + off) * side + x + off] = match ch {
                 b'#' => opaque(style.outline),
-                b'o' if kind == Kind::Timer => {
-                    if turns(x, y, ps as usize) < f64::from(level.min(100)) / 100.0 {
-                        opaque(style.fill)
-                    } else {
-                        style.track
-                    }
-                }
+                b'c' => opaque(style.accent),
                 b'o' if lit_row => opaque(style.fill),
                 b'o' => style.track,
                 _ => 0,
             };
+        }
+    }
+    if kind == Kind::Mouse && style.charging {
+        // A pixel bolt in the lower half of the body tells the dock apart from the plain mouse.
+        let (bx, by) = if ps == 16 { (6, 8) } else { (8, 10) };
+        for (dy, row) in BOLT_PIC.iter().enumerate() {
+            for (dx, ch) in row.bytes().enumerate() {
+                if ch == b'#' {
+                    out[(by + dy + off) * side + bx + dx + off] = opaque(style.outline);
+                }
+            }
         }
     }
     Some(out)
@@ -624,7 +577,7 @@ pub fn shape(kind: Kind, level: u8, size: u32, style: &Style) -> Option<Vec<u32>
         return None;
     }
     let level = level.min(100);
-    if size < VECTOR_MIN_SIZE {
+    if size < VECTOR_MIN_SIZE && kind != Kind::Timer {
         shape_picture(kind, level, size, style)
     } else {
         Some(vector(kind, level, size, style))
@@ -659,12 +612,12 @@ mod tests {
     #[test]
     fn fr_2_ac10_pictures_have_size_and_known_chars() {
         let list = all_art();
-        assert_eq!(list.len(), 10);
+        assert_eq!(list.len(), 8);
         for (k, size, a) in list {
             assert_eq!(a.rows.len(), size as usize, "{k:?} {size} height");
             for r in a.rows {
                 assert_eq!(r.chars().count(), size as usize, "{k:?} {size} row {r}");
-                assert!(r.chars().all(|c| "#o.".contains(c)), "{k:?} {size} {r}");
+                assert!(r.chars().all(|c| "#oc.".contains(c)), "{k:?} {size} {r}");
             }
         }
     }
@@ -673,11 +626,7 @@ mod tests {
     fn fr_2_ac10_inner_rows_not_empty_and_base_fits() {
         for (k, size, a) in all_art() {
             assert!(inner_rows(a) > a.base, "{k:?} {size}");
-            // Every inner row of the body has at least one `o`; the ring has no `#` at all.
             assert!(a.rows.iter().any(|r| r.contains('o')), "{k:?} {size}");
-            if k == Kind::Timer {
-                assert!(a.rows.iter().all(|r| !r.contains('#')));
-            }
         }
     }
 
@@ -699,7 +648,8 @@ mod tests {
 
     #[test]
     fn fr_2_ac10_picture_pixels_are_opaque_or_the_track() {
-        for k in KINDS {
+        // The ring is anti-aliased at every size, so it is not a picture.
+        for k in KINDS.into_iter().filter(|&k| k != Kind::Timer) {
             for level in [0, 33, 100] {
                 let px = shape(k, level, 16, &STYLE).expect("16");
                 assert_eq!(px.len(), 256);
@@ -719,6 +669,36 @@ mod tests {
         let fill = 0xFF00_0000 | STYLE.fill;
         let lit_rows: Vec<usize> = (0..16).filter(|&y| px[y * 16 + 6] == fill).collect();
         assert_eq!(lit_rows, vec![8, 9, 10, 11]);
+    }
+
+    #[test]
+    fn fr_2_ac10_ring_is_smooth_at_picture_sizes() {
+        for size in [16, 20] {
+            let px = shape(Kind::Timer, 50, size, &STYLE).expect("ring");
+            assert_eq!(px.len(), (size * size) as usize);
+            assert_eq!(px[0], 0);
+            assert!(
+                px.iter().any(|&p| p >> 24 != 0 && p >> 24 != 0xFF),
+                "{size}: no anti-aliased edge"
+            );
+        }
+    }
+
+    #[test]
+    fn fr_2_ac10_charging_mouse_differs_at_picture_sizes() {
+        let on = Style {
+            charging: true,
+            ..STYLE
+        };
+        for size in [16, 20] {
+            let a = shape(Kind::Mouse, 100, size, &STYLE).expect("mouse");
+            let b = shape(Kind::Mouse, 100, size, &on).expect("mouse");
+            assert_ne!(a, b, "{size}");
+            assert_eq!(
+                shape(Kind::Cpu, 100, size, &STYLE),
+                shape(Kind::Cpu, 100, size, &on)
+            );
+        }
     }
 
     #[test]
