@@ -147,6 +147,136 @@ const TIMER_16: Art = Art {
     ],
 };
 
+const CPU_20: Art = Art {
+    base: 0,
+    rows: &[
+        "....................",
+        "....................",
+        ".....#..#..#..#.....",
+        ".....#..#..#..#.....",
+        "....############....",
+        "..###oooooooooo###..",
+        "....#oooooooooo#....",
+        "....#oooooooooo#....",
+        "..###oooooooooo###..",
+        "....#oooooooooo#....",
+        "....#oooooooooo#....",
+        "..###oooooooooo###..",
+        "....#oooooooooo#....",
+        "....#oooooooooo#....",
+        "..###oooooooooo###..",
+        "....############....",
+        ".....#..#..#..#.....",
+        ".....#..#..#..#.....",
+        "....................",
+        "....................",
+    ],
+};
+
+const RAM_20: Art = Art {
+    base: 0,
+    rows: &[
+        "....................",
+        "....................",
+        "....................",
+        "....................",
+        ".##################.",
+        ".#oooooooooooooooo#.",
+        ".#oooooooooooooooo#.",
+        ".#oooooooooooooooo#.",
+        ".#oooooooooooooooo#.",
+        ".#oooooooooooooooo#.",
+        ".#oooooooooooooooo#.",
+        ".#oooooooooooooooo#.",
+        ".#oooooooooooooooo#.",
+        ".##################.",
+        "...#.#.#....#.#.#...",
+        "...#.#.#....#.#.#...",
+        "....................",
+        "....................",
+        "....................",
+        "....................",
+    ],
+};
+
+const GPU_20: Art = Art {
+    base: 4,
+    rows: &[
+        "....................",
+        "........####........",
+        "........#oo#........",
+        "........#oo#........",
+        "........#oo#........",
+        "........#oo#........",
+        "........#oo#........",
+        "........#oo#........",
+        "........#oo#........",
+        "........#oo#........",
+        "........#oo#........",
+        ".....####oo####.....",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
+        "......#oooooo#......",
+        ".......######.......",
+        "....................",
+        "....................",
+        "....................",
+    ],
+};
+
+const MOUSE_20: Art = Art {
+    base: 0,
+    rows: &[
+        "....................",
+        ".......######.......",
+        "......#oooooo#......",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
+        ".....##########.....",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
+        ".....#oooooooo#.....",
+        "......#oooooo#......",
+        ".......######.......",
+        "....................",
+    ],
+};
+
+const TIMER_20: Art = Art {
+    base: 0,
+    rows: &[
+        "....................",
+        "....................",
+        ".......oooooo.......",
+        ".....oooooooooo.....",
+        "....oooo....oooo....",
+        "...ooo........ooo...",
+        "...oo..........oo...",
+        "..ooo..........ooo..",
+        "..oo............oo..",
+        "..oo............oo..",
+        "..oo............oo..",
+        "..oo............oo..",
+        "..ooo..........ooo..",
+        "...oo..........oo...",
+        "...ooo........ooo...",
+        "....oooo....oooo....",
+        ".....oooooooooo.....",
+        ".......oooooo.......",
+        "....................",
+        "....................",
+    ],
+};
+
 /// Picture for `kind` at a picture size (16 or 20); `None` for any other size.
 pub fn art(kind: Kind, size: u32) -> Option<&'static Art> {
     Some(match (size, kind) {
@@ -155,6 +285,11 @@ pub fn art(kind: Kind, size: u32) -> Option<&'static Art> {
         (16, Kind::Gpu) => &GPU_16,
         (16, Kind::Mouse) => &MOUSE_16,
         (16, Kind::Timer) => &TIMER_16,
+        (20, Kind::Cpu) => &CPU_20,
+        (20, Kind::Ram) => &RAM_20,
+        (20, Kind::Gpu) => &GPU_20,
+        (20, Kind::Mouse) => &MOUSE_20,
+        (20, Kind::Timer) => &TIMER_20,
         _ => return None,
     })
 }
@@ -260,7 +395,7 @@ mod tests {
     #[test]
     fn fr_2_ac10_pictures_have_size_and_known_chars() {
         let list = all_art();
-        assert!(list.len() >= 5);
+        assert_eq!(list.len(), 10);
         for (k, size, a) in list {
             assert_eq!(a.rows.len(), size as usize, "{k:?} {size} height");
             for r in a.rows {
@@ -339,5 +474,21 @@ mod tests {
         // level 100 lights every ring cell.
         assert_eq!(at(100, 2, 8), fill);
         assert_eq!(at(0, 9, 2), STYLE.track);
+    }
+
+    #[test]
+    fn fr_2_ac10_odd_sizes_centre_the_picture_by_whole_pixels() {
+        for (size, pic) in [(18u32, 16u32), (19, 16), (21, 20), (23, 20)] {
+            let off = ((size - pic) / 2) as usize;
+            let big = shape(Kind::Cpu, 100, size, &STYLE).expect("size");
+            let small = shape(Kind::Cpu, 100, pic, &STYLE).expect("pic");
+            let side = size as usize;
+            assert_eq!(big.len(), side * side);
+            for y in 0..pic as usize {
+                for x in 0..pic as usize {
+                    assert_eq!(big[(y + off) * side + x + off], small[y * pic as usize + x]);
+                }
+            }
+        }
     }
 }
