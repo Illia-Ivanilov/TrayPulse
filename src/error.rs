@@ -12,6 +12,11 @@ pub enum Error {
     Io(std::io::Error),
     /// Settings problem that is not an I/O status.
     Config(&'static str),
+    /// Pixel-grid art file problem at a 1-based line (0 = not tied to a line).
+    Grid {
+        line: usize,
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -22,6 +27,7 @@ impl fmt::Display for Error {
             Error::Mouse(e) => write!(f, "mouse error: {e}"),
             Error::Io(e) => write!(f, "io error: {e}"),
             Error::Config(e) => write!(f, "config error: {e}"),
+            Error::Grid { line, reason } => write!(f, "grid error at line {line}: {reason}"),
         }
     }
 }

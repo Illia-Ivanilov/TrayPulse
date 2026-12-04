@@ -26,7 +26,7 @@ Size: about 1300 added / 1200 deleted lines. Two MRs recommended: (1) T1–T6 (n
 
 ## Tasks
 
-### S3D-T1 – Grid parser (FR-2 AC10)
+### S3D-T1 – Grid parser (FR-2 AC10) – DONE
 - **Files**: `src/grids.rs` (new), `src/error.rs`, `src/main.rs` (`mod grids` with `#[cfg_attr(not(test), allow(dead_code))]` on the not-yet-used items), `assets/icons/TrayPulse grids PRO.txt` (added to git unchanged), `tools/render_grids.py` (added to git; only a comment block at the top: reference only, not part of the build, not run in CI, its paths and its dependency on the v5 file belong to the author's environment; its logic is not changed).
 - **What**:
   - `pub const PRO: &str = include_str!("../assets/icons/TrayPulse grids PRO.txt");` `pub const SIZES: [u32; 4] = [16, 20, 24, 32];`
