@@ -114,6 +114,29 @@ pub fn icon_value(t: &Timer, now: Instant) -> u32 {
     v.min(ICON_MAX) as u32
 }
 
+/// Ring fill of the shape icon, 0..=100. Countdown: share left, rounded up (0 only when nothing
+/// is left; a zero-length countdown is 0). Stopwatch: share of the current `ring` turn, rounded
+/// down, wraps to 0 every `ring` (0 for a zero `ring`).
+pub fn ring_level(t: &Timer, now: Instant, ring: Duration) -> u8 {
+    let (num, den) = match (t.remaining(now), t.mode()) {
+        (Some(left), Mode::Countdown(total)) => (left.as_nanos() * 100, total.as_nanos()),
+        _ => (
+            t.elapsed(now).as_nanos() % ring.as_nanos().max(1) * 100,
+            ring.as_nanos(),
+        ),
+    };
+    if den == 0 {
+        return 0;
+    }
+    let round_up = matches!(t.mode(), Mode::Countdown(_));
+    u8::try_from(if round_up {
+        num.div_ceil(den)
+    } else {
+        num / den
+    })
+    .unwrap_or(100)
+}
+
 /// `m:ss`, minutes not padded and not wrapped at 60.
 pub fn clock(d: Duration, round_up: bool) -> String {
     let s = whole_secs(d, round_up);
@@ -176,6 +199,41 @@ mod tests {
         assert_eq!(sw(ms(59_900)), 59);
         assert_eq!(sw(s(60)), 1);
         assert_eq!(sw(s(1000 * 3600)), 999);
+    }
+
+    #[test]
+    fn s3c_t10_countdown_ring_shrinks_rounded_up() {
+        let t0 = Instant::now();
+        let ring = s(3600);
+        let mut t = Timer::new(Mode::Countdown(s(600)));
+        assert_eq!(ring_level(&t, t0, ring), 100);
+        t.toggle(t0);
+        assert_eq!(ring_level(&t, t0, ring), 100);
+        assert_eq!(ring_level(&t, t0 + s(300), ring), 50);
+        assert_eq!(ring_level(&t, t0 + s(599), ring), 1);
+        assert_eq!(ring_level(&t, t0 + s(600), ring), 0);
+        assert!(t.poll(t0 + s(600)));
+        assert_eq!(ring_level(&t, t0 + s(700), ring), 0);
+        t.reset(t0 + s(700));
+        assert_eq!(ring_level(&t, t0 + s(800), ring), 100);
+        let zero = Timer::new(Mode::Countdown(Duration::ZERO));
+        assert_eq!(ring_level(&zero, t0, ring), 0);
+    }
+
+    #[test]
+    fn s3c_t10_stopwatch_ring_grows_and_wraps() {
+        let t0 = Instant::now();
+        let ring = s(3600);
+        let mut t = Timer::new(Mode::Stopwatch);
+        assert_eq!(ring_level(&t, t0, ring), 0);
+        t.toggle(t0);
+        assert_eq!(ring_level(&t, t0 + s(1800), ring), 50);
+        assert_eq!(ring_level(&t, t0 + s(3599), ring), 99);
+        assert_eq!(ring_level(&t, t0 + s(3600), ring), 0);
+        assert_eq!(ring_level(&t, t0 + s(61 * 60), ring), 1);
+        t.toggle(t0 + s(1800));
+        assert_eq!(ring_level(&t, t0 + s(9999), ring), 50);
+        assert_eq!(ring_level(&t, t0, Duration::ZERO), 0);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Application state and message classification (pure, testable without a window).
 
-use crate::config::{self, Config};
+use crate::config::{self, Config, IconStyle};
 use crate::error::Error;
 use crate::render::{self, OwnedIcon};
 use crate::sources::gpu::Gpu;
@@ -8,10 +8,10 @@ use crate::sources::mouse::{self, Update};
 use crate::sources::timer::{self, Mode, Timer};
 use crate::sources::{cpu, mem};
 use crate::tray::{self, WM_TRAY};
-use crate::{log, text, theme};
+use crate::{log, shapes, text, theme};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -60,6 +60,7 @@ pub enum MenuCommand {
     ToggleCpu,
     ToggleRam,
     ToggleAutostart,
+    ToggleShapes,
     Stopwatch,
     Reset,
     /// Index into `config.timer_minutes`.
@@ -67,7 +68,8 @@ pub enum MenuCommand {
 }
 
 impl MenuCommand {
-    const FIXED: [MenuCommand; 6] = [
+    const FIXED: [MenuCommand; 7] = [
+        MenuCommand::ToggleShapes,
         MenuCommand::Exit,
         MenuCommand::ToggleCpu,
         MenuCommand::ToggleRam,
@@ -84,6 +86,7 @@ impl MenuCommand {
             MenuCommand::Stopwatch => 4,
             MenuCommand::Reset => 5,
             MenuCommand::ToggleAutostart => 6,
+            MenuCommand::ToggleShapes => 7,
             MenuCommand::Countdown(i) => COUNTDOWN_BASE + i as u16,
         }
     }
@@ -102,6 +105,7 @@ pub fn menu_items(
     visible: [bool; 5],
     minutes: &[u32],
     autostart: bool,
+    shapes: bool,
 ) -> Vec<(u16, String, bool)> {
     let mut items = vec![(
         MenuCommand::Stopwatch.id(),
@@ -126,6 +130,11 @@ pub fn menu_items(
         MenuCommand::ToggleRam.id(),
         text::MENU_RAM.into(),
         visible[Metric::Ram as usize],
+    ));
+    items.push((
+        MenuCommand::ToggleShapes.id(),
+        text::MENU_SHAPES.into(),
+        shapes,
     ));
     items.push((
         MenuCommand::ToggleAutostart.id(),
@@ -165,13 +174,59 @@ pub fn classify(msg: u32, wparam: WPARAM, lparam: LPARAM, taskbar_created: u32) 
     }
 }
 
-/// How icons are drawn: pixel size and text colour (0xRRGGBB).
+/// How icons are drawn: pixel size, digit colours (0xRRGGBB) and shape colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Style {
     pub size: i32,
     pub color: u32,
     /// Colour (0xRRGGBB) of a charging slot's digits.
     pub charge_color: u32,
+    pub icon_style: IconStyle,
+    pub shapes: theme::ShapeColors,
+}
+
+/// What a shape icon shows: fill level (0-100), status colour class, mouse on the dock.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Look {
+    pub level: u8,
+    pub tone: theme::Tone,
+    pub charging: bool,
+}
+
+fn kind(m: Metric) -> shapes::Kind {
+    match m {
+        Metric::Cpu => shapes::Kind::Cpu,
+        Metric::Ram => shapes::Kind::Ram,
+        Metric::Timer => shapes::Kind::Timer,
+        Metric::Gpu => shapes::Kind::Gpu,
+        Metric::Mouse => shapes::Kind::Mouse,
+    }
+}
+
+/// Draws a slot: digits from `text`, or the silhouette from `look`.
+fn draw(metric: Metric, text: &str, look: Look, style: Style) -> Result<OwnedIcon, Error> {
+    match style.icon_style {
+        IconStyle::Digits => Ok(render::icon(
+            text,
+            style.size,
+            style.slot_color(look.charging),
+        )?),
+        IconStyle::Shapes => {
+            let c = style.shapes;
+            let s = shapes::Style {
+                fill: c.fill(look.tone),
+                outline: c.outline,
+                track: c.track,
+                accent: c.accent,
+                charging: look.charging,
+            };
+            let size =
+                u32::try_from(style.size).map_err(|_| windows::core::Error::from(E_INVALIDARG))?;
+            let px = shapes::shape(kind(metric), look.level, size, &s)
+                .ok_or(windows::core::Error::from(E_INVALIDARG))?;
+            Ok(render::icon_from_pixels(&px, style.size)?)
+        }
+    }
 }
 
 impl Style {
@@ -189,7 +244,7 @@ impl Style {
 const FALLBACK_ICON_SIZE: i32 = 16;
 
 /// Small-icon size at the system DPI (per spec) and the colour for the current theme.
-pub fn current_style() -> Style {
+pub fn current_style(config: &Config) -> Style {
     // SAFETY: plain queries without arguments or pointers.
     let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
     let light = theme::read_light_theme();
@@ -197,6 +252,8 @@ pub fn current_style() -> Style {
         size: if size > 0 { size } else { FALLBACK_ICON_SIZE },
         color: theme::text_color(light),
         charge_color: theme::charge_color(light),
+        icon_style: config.icon_style,
+        shapes: theme::shape_colors(light, &config.colors.dark, &config.colors.light),
     }
 }
 
@@ -268,8 +325,7 @@ pub struct Slot {
     pub text: String,
     pub tip: String,
     pub visible: bool,
-    /// Drawn in `Style::charge_color`.
-    pub charging: bool,
+    pub look: Look,
 }
 
 /// State reachable from the window procedure; `slots` is indexed by `Metric as usize`.
@@ -290,17 +346,17 @@ pub struct State {
 
 impl State {
     pub fn new(config: Config) -> Result<State, Error> {
-        let style = current_style();
+        let style = current_style(&config);
         let shown = render::format_value(None);
         let icons = config.icons;
         let slot = |m: Metric, shown: String, tip: String| -> Result<Slot, Error> {
             Ok(Slot {
                 id: m.id(),
-                icon: render::icon(&shown, style.size, style.color)?,
+                icon: draw(m, &shown, Look::default(), style)?,
                 text: shown,
                 tip,
                 visible: true,
-                charging: false,
+                look: Look::default(),
             })
         };
         Ok(State {
@@ -357,10 +413,12 @@ impl State {
         let Some(v) = self.gpu.as_mut().and_then(|g| g.poll(now, log_read_error)) else {
             return;
         };
-        if let Err(e) = self.update_to(
+        let look = self.look_for(Metric::Gpu, v, false);
+        if let Err(e) = self.update_look_to(
             Metric::Gpu,
             render::format_value(v),
             text::gpu_tip(v),
+            look,
             apply,
         ) {
             log::log("ERROR", &e.to_string());
@@ -384,12 +442,13 @@ impl State {
         let awake = st.filter(|s| s.connected);
         let value = awake.map(|s| u32::from(s.percent));
         let charging = awake.is_some_and(|s| s.charging);
+        let look = self.look_for(Metric::Mouse, value, charging);
         let was_visible = self.slots[Metric::Mouse as usize].visible;
-        let r = self.update_colored_to(
+        let r = self.update_look_to(
             Metric::Mouse,
             render::format_value(value),
             text::mouse_tip(st),
-            charging,
+            look,
             apply,
         );
         if let Err(e) = r {
@@ -398,6 +457,46 @@ impl State {
         }
         self.slots[Metric::Mouse as usize].visible = true;
         !was_visible
+    }
+
+    /// Fill level and tone of a metric's value from the config thresholds; `charging` only
+    /// matters for the mouse. No value: level 0, no tone.
+    pub fn look_for(&self, metric: Metric, value: Option<u32>, charging: bool) -> Look {
+        let c = &self.config;
+        let (level, tone) = match metric {
+            Metric::Cpu => (
+                theme::percent_level(value),
+                theme::rising(value, c.cpu_warn, c.cpu_crit),
+            ),
+            Metric::Ram => (
+                theme::percent_level(value),
+                theme::rising(value, c.ram_warn, c.ram_crit),
+            ),
+            Metric::Gpu => (
+                theme::gpu_level(value, c.gpu_scale_min, c.gpu_scale_max),
+                theme::rising(value, c.gpu_warn, c.gpu_crit),
+            ),
+            Metric::Mouse => (
+                theme::percent_level(value),
+                theme::falling(value, c.mouse_warn, c.mouse_low, charging),
+            ),
+            Metric::Timer => return Look::default(), // needs the time: `timer_look`
+        };
+        Look {
+            level,
+            tone,
+            charging: charging && value.is_some(),
+        }
+    }
+
+    /// Ring level and the timer tone for the timer icon at `now`.
+    fn timer_look(&self, now: Instant) -> Look {
+        let ring = Duration::from_secs(u64::from(self.config.stopwatch_ring_min) * 60);
+        Look {
+            level: timer::ring_level(&self.timer, now, ring),
+            tone: theme::Tone::Timer,
+            charging: false,
+        }
     }
 
     /// Flips the metric's visibility and returns the new value. `None` if refused: the last
@@ -523,34 +622,37 @@ impl State {
             ),
         };
         let tip = text::timer_tip(stopwatch, self.timer.is_paused(), &shown);
-        if let Err(e) = self.update_to(Metric::Timer, text, tip, apply) {
+        let look = self.timer_look(now);
+        if let Err(e) = self.update_look_to(Metric::Timer, text, tip, look, apply) {
             log::log("ERROR", &e.to_string());
         }
         finished
     }
 
     fn report(&mut self, hwnd: HWND, metric: Metric, value: Option<u32>, tip: String) {
-        if let Err(e) = self.update(hwnd, metric, render::format_value(value), tip) {
+        let look = self.look_for(metric, value, false);
+        let r = self.update_look_to(
+            metric,
+            render::format_value(value),
+            tip,
+            look,
+            |id, i, t| tray::modify(hwnd, id, i, t),
+        );
+        if let Err(e) = r {
             log::log("ERROR", &e.to_string());
         }
     }
 
-    /// Icons for every slot's own text in `style`; all or nothing.
+    /// Icons for every slot's own text and look in `style`; all or nothing.
     fn render_all(&self, style: Style) -> Result<Vec<OwnedIcon>, Error> {
-        (self.slots.iter())
-            .map(|s| {
-                Ok(render::icon(
-                    &s.text,
-                    style.size,
-                    style.slot_color(s.charging),
-                )?)
-            })
+        (Metric::ALL.into_iter().zip(&self.slots))
+            .map(|(m, s)| draw(m, &s.text, s.look, style))
             .collect()
     }
 
     /// Re-reads the style and redraws visible icons in place (`NIM_MODIFY`) only if it changed.
     pub fn restyle(&mut self, hwnd: HWND) -> Result<(), Error> {
-        self.restyle_to(current_style(), |id, icon, tip| {
+        self.restyle_to(current_style(&self.config), |id, icon, tip| {
             tray::modify(hwnd, id, icon, tip)
         })
     }
@@ -578,8 +680,27 @@ impl State {
         Ok(())
     }
 
+    /// Switches between shapes and digits: visible icons are redrawn once, nothing happens if
+    /// `s` is already active. The config follows only after the redraw succeeded.
+    pub fn set_icon_style(
+        &mut self,
+        s: IconStyle,
+        apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.restyle_to(
+            Style {
+                icon_style: s,
+                ..self.style
+            },
+            apply,
+        )?;
+        self.config.icon_style = s;
+        Ok(())
+    }
+
     /// Shows `text` and `tip` on the metric's icon. No redraw if the text is unchanged, no
     /// `apply` if nothing changed; a hidden slot only stores the values.
+    #[cfg(test)]
     pub fn update_to(
         &mut self,
         metric: Metric,
@@ -587,22 +708,35 @@ impl State {
         tip: String,
         apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.update_colored_to(metric, text, tip, false, apply)
+        self.update_look_to(metric, text, tip, Look::default(), apply)
     }
 
-    /// Like `update_to`, but also redraws when `charging` changes and draws in `charge_color`
-    /// while it is set.
-    pub fn update_colored_to(
+    /// Like `update_to` with a `look`. Digits redraw when the text or `charging` changes; shapes
+    /// when `shapes::step`, the tone or `charging` changes. The new text and look are stored
+    /// either way.
+    pub fn update_look_to(
         &mut self,
         metric: Metric,
         text: String,
         tip: String,
-        charging: bool,
+        look: Look,
         mut apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let style = self.style;
         let slot = &mut self.slots[metric as usize];
-        if slot.text == text && slot.charging == charging {
+        let redraw = match style.icon_style {
+            IconStyle::Digits => slot.text != text || slot.look.charging != look.charging,
+            IconStyle::Shapes => {
+                let size = u32::try_from(style.size).unwrap_or(0);
+                let step = |l: Look| shapes::step(kind(metric), l.level, size);
+                step(slot.look) != step(look)
+                    || slot.look.tone != look.tone
+                    || slot.look.charging != look.charging
+            }
+        };
+        if !redraw {
+            slot.text = text;
+            slot.look = look;
             if slot.tip != tip {
                 slot.tip = tip;
                 // Returned, not logged like in replace_icon: no icon to keep, the next tick retries.
@@ -612,9 +746,9 @@ impl State {
             }
             return Ok(());
         }
-        let new = render::icon(&text, style.size, style.slot_color(charging))?;
+        let new = draw(metric, &text, look, style)?;
         slot.text = text;
-        slot.charging = charging;
+        slot.look = look;
         slot.tip = tip;
         if slot.visible {
             let id = slot.id;
@@ -625,22 +759,10 @@ impl State {
         Ok(())
     }
 
-    pub fn update(
-        &mut self,
-        hwnd: HWND,
-        metric: Metric,
-        text: String,
-        tip: String,
-    ) -> Result<(), Error> {
-        self.update_to(metric, text, tip, |id, icon, tip| {
-            tray::modify(hwnd, id, icon, tip)
-        })
-    }
-
     /// Explorer restarted: redraw with the current style and add every visible icon again. A
     /// failed redraw keeps the old icons and style; each failed add is logged on its own.
     pub fn readd(&mut self, hwnd: HWND) {
-        let style = current_style();
+        let style = current_style(&self.config);
         match self.render_all(style) {
             Ok(icons) => {
                 self.style = style;
@@ -662,6 +784,14 @@ mod tests {
     use super::*;
     use std::time::Duration;
     use windows::Win32::UI::WindowsAndMessaging::WM_PAINT;
+
+    /// Config with digit icons: pixel and redraw tests below are about digits.
+    fn digits() -> Config {
+        Config {
+            icon_style: IconStyle::Digits,
+            ..Config::default()
+        }
+    }
 
     #[test]
     fn fr_1_2_taskbar_created_message_maps_to_readd() {
@@ -747,7 +877,7 @@ mod tests {
     #[test]
     fn fr_2_ac5_restyle_only_when_style_differs() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         let before: Vec<_> = state.slots.iter().map(|s| s.icon.handle()).collect();
         let same = state.style;
         let mut calls = 0;
@@ -802,18 +932,27 @@ mod tests {
     #[test]
     fn fr_7_ac6_charging_change_redraws_same_text() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         let (mut redraws, mut applies) = (0, 0);
         for charging in [false, true, true, false] {
             let before = state.slots[Metric::Cpu as usize].icon.handle();
             state
-                .update_colored_to(Metric::Cpu, "40".into(), "t".into(), charging, |_, _, _| {
-                    applies += 1;
-                    Ok(())
-                })
+                .update_look_to(
+                    Metric::Cpu,
+                    "40".into(),
+                    "t".into(),
+                    Look {
+                        charging,
+                        ..Look::default()
+                    },
+                    |_, _, _| {
+                        applies += 1;
+                        Ok(())
+                    },
+                )
                 .expect("update");
             let slot = &state.slots[Metric::Cpu as usize];
-            assert_eq!(slot.charging, charging);
+            assert_eq!(slot.look.charging, charging);
             let style = state.style;
             let want = render::pixels("40", style.size, style.slot_color(charging)).expect("px");
             assert_eq!(icon_pixels(&slot.icon, style.size), want);
@@ -828,9 +967,18 @@ mod tests {
     #[test]
     fn fr_7_ac6_restyle_keeps_charging_colour() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         state
-            .update_colored_to(Metric::Cpu, "40".into(), "t".into(), true, |_, _, _| Ok(()))
+            .update_look_to(
+                Metric::Cpu,
+                "40".into(),
+                "t".into(),
+                Look {
+                    charging: true,
+                    ..Look::default()
+                },
+                |_, _, _| Ok(()),
+            )
             .expect("update");
         let other = Style {
             charge_color: state.style.charge_color ^ 0xFF_FFFF,
@@ -839,7 +987,7 @@ mod tests {
         let before = state.slots[Metric::Cpu as usize].icon.handle();
         state.restyle_to(other, |_, _, _| Ok(())).expect("restyle");
         let slot = &state.slots[Metric::Cpu as usize];
-        assert!(slot.charging);
+        assert!(slot.look.charging);
         assert_ne!(slot.icon.handle(), before);
         let want = render::pixels("40", other.size, other.charge_color).expect("px");
         assert_eq!(icon_pixels(&slot.icon, other.size), want);
@@ -851,7 +999,7 @@ mod tests {
     fn fr_4_ac3_redraw_count_equals_value_changes() {
         let _g = render::gdi_lock();
         for metric in [Metric::Cpu, Metric::Ram] {
-            let mut state = State::new(Config::default()).expect("state");
+            let mut state = State::new(digits()).expect("state");
             let (mut redraws, mut applies) = (0, 0);
             for v in [None, Some(5), Some(5), Some(7), Some(7), None, Some(7)] {
                 let tip = match metric {
@@ -876,7 +1024,7 @@ mod tests {
     #[test]
     fn fr_3_ac2_tip_only_change_does_not_redraw() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         let before = state.slots[Metric::Cpu as usize].icon.handle();
         let mut applies = 0;
         let same_text = state.slots[Metric::Cpu as usize].text.clone();
@@ -914,7 +1062,7 @@ mod tests {
 
     #[test]
     fn fr_3_ac2_poll_interval_is_one_second() {
-        assert_eq!(Config::default().poll_interval_ms, 1000);
+        assert_eq!(digits().poll_interval_ms, 1000);
     }
 
     #[test]
@@ -948,6 +1096,7 @@ mod tests {
             MenuCommand::Stopwatch,
             MenuCommand::Reset,
             MenuCommand::ToggleAutostart,
+            MenuCommand::ToggleShapes,
         ];
         all.extend((0..config::MAX_TIMERS as u8).map(MenuCommand::Countdown));
         for c in &all {
@@ -971,8 +1120,8 @@ mod tests {
 
     #[test]
     fn fr_5_ac4_menu_items_order() {
-        let minutes = Config::default().timer_minutes;
-        let items = menu_items([true, false, true, true, true], &minutes, true);
+        let minutes = digits().timer_minutes;
+        let items = menu_items([true, false, true, true, true], &minutes, true, false);
         let shape: Vec<(u16, &str, bool)> =
             items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
         let mut expected = vec![(4, "Секундомер", false)];
@@ -985,16 +1134,70 @@ mod tests {
             (0, "", false),
             (2, "CPU", true),
             (3, "RAM", false),
+            (7, "Фигуры", false),
             (6, "Автозапуск", true),
             (0, "", false),
             (1, "Выход", false),
         ]);
         assert_eq!(shape, expected);
+        let on = menu_items([true; 5], &minutes, true, true);
+        assert!(on.contains(&(7, "Фигуры".to_string(), true)));
+    }
+
+    #[test]
+    fn fr_2_ac9_set_icon_style_redraws_once_per_visible_icon() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        assert_eq!(state.style.icon_style, IconStyle::Shapes);
+        let mut ids = Vec::new();
+        state
+            .set_icon_style(IconStyle::Digits, |id, _, _| {
+                ids.push(id);
+                Ok(())
+            })
+            .expect("style");
+        let want: Vec<u32> = state
+            .slots
+            .iter()
+            .filter(|s| s.visible)
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(ids, want);
+        assert!(!ids.is_empty());
+        assert_eq!(state.config.icon_style, IconStyle::Digits);
+        let style = state.style;
+        assert_eq!(style.icon_style, IconStyle::Digits);
+        for slot in state.slots.iter().filter(|s| s.visible) {
+            let want =
+                render::pixels(&slot.text, style.size, style.slot_color(false)).expect("pixels");
+            assert_eq!(icon_pixels(&slot.icon, style.size), want);
+        }
+        // Same style again: nothing is applied.
+        state
+            .set_icon_style(IconStyle::Digits, |_, _, _| panic!("apply on same style"))
+            .expect("same");
+    }
+
+    #[test]
+    fn fr_2_ac9_icon_style_toggle_then_save_round_trip() {
+        let _g = render::gdi_lock();
+        let dir = temp_cfg("style");
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = config::path_in(&dir);
+        let mut state = State::new(Config::default()).expect("state");
+        state.config_path = Some(path.clone());
+        state
+            .set_icon_style(IconStyle::Digits, |_, _, _| Ok(()))
+            .expect("style");
+        state.save_config();
+        let c = config::load(&path, |_, _| panic!("no log"));
+        assert_eq!(c.icon_style, IconStyle::Digits);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn fr_8_ac1_custom_timer_list_in_menu() {
-        let items = menu_items([true; 5], &[3, 90], false);
+        let items = menu_items([true; 5], &[3, 90], false, true);
         let timers: Vec<_> = items
             .iter()
             .filter(|(i, _, _)| (100..110).contains(i))
@@ -1008,7 +1211,7 @@ mod tests {
         let _g = render::gdi_lock();
         let config = Config {
             timer_minutes: vec![3, 90],
-            ..Config::default()
+            ..digits()
         };
         let mut state = State::new(config).expect("state");
         let t0 = Instant::now();
@@ -1026,7 +1229,7 @@ mod tests {
     #[test]
     fn fr_5_ac4_choose_countdown_starts() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         let t0 = Instant::now();
         let text = |s: &State| s.slots[Metric::Timer as usize].text.clone();
         state.timer_command(MenuCommand::Countdown(3), t0);
@@ -1047,9 +1250,61 @@ mod tests {
     }
 
     #[test]
-    fn fr_4_toggle_visibility() {
+    fn fr_5_ac6_s3c_t10_stopped_timer_is_not_redrawn() {
         let _g = render::gdi_lock();
         let mut state = State::new(Config::default()).expect("state");
+        let t0 = Instant::now();
+        state.timer_to(t0, |_, _, _| Ok(()));
+        let h = state.slots[Metric::Timer as usize].icon.handle();
+        let mut applied = 0;
+        for n in 1..=120 {
+            state.timer_to(t0 + Duration::from_secs(n), |_, _, _| {
+                applied += 1;
+                Ok(())
+            });
+        }
+        assert_eq!(applied, 0);
+        assert_eq!(state.slots[Metric::Timer as usize].icon.handle(), h);
+        assert_eq!(
+            state.slots[Metric::Timer as usize].look.tone,
+            theme::Tone::Timer
+        );
+    }
+
+    #[test]
+    fn s3c_t10_running_countdown_redraws_once_per_ring_step() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let t0 = Instant::now();
+        state.timer = Timer::new(Mode::Countdown(Duration::from_secs(120)));
+        state.timer.toggle(t0);
+        state.timer_to(t0, |_, _, _| Ok(()));
+        assert_eq!(state.slots[Metric::Timer as usize].look.level, 100);
+        let size = u32::try_from(state.style.size).expect("size");
+        let (mut expect, mut redraws) = (0, 0);
+        let mut last = shapes::step(kind(Metric::Timer), 100, size);
+        let mut handle = state.slots[Metric::Timer as usize].icon.handle();
+        for n in 1..=119 {
+            let now = t0 + Duration::from_secs(n);
+            state.timer_to(now, |_, _, _| Ok(()));
+            let look = state.slots[Metric::Timer as usize].look;
+            assert_eq!(look.tone, theme::Tone::Timer);
+            let step = shapes::step(kind(Metric::Timer), look.level, size);
+            expect += u32::from(step != last);
+            last = step;
+            let h = state.slots[Metric::Timer as usize].icon.handle();
+            redraws += u32::from(h != handle);
+            handle = h;
+        }
+        assert_eq!(state.slots[Metric::Timer as usize].look.level, 1);
+        assert!(expect > 1 && expect < 119, "{expect}");
+        assert_eq!(redraws, expect);
+    }
+
+    #[test]
+    fn fr_4_toggle_visibility() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(digits()).expect("state");
         assert_eq!(state.toggle(Metric::Cpu), Some(false));
         assert_eq!(state.toggle(Metric::Ram), Some(false));
         assert!(state.slots[Metric::Timer as usize].visible);
@@ -1064,7 +1319,7 @@ mod tests {
     #[test]
     fn fr_8_ac1_state_applies_visible_icons() {
         let _g = render::gdi_lock();
-        let mut config = Config::default();
+        let mut config = digits();
         config.icons.cpu = false;
         let mut state = State::new(config).expect("state");
         assert!(!state.slots[Metric::Cpu as usize].visible);
@@ -1086,7 +1341,7 @@ mod tests {
     #[test]
     fn fr_8_ac3_toggle_updates_config() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         assert_eq!(state.toggle(Metric::Ram), Some(false));
         assert!(!state.config.icons.ram);
         assert_eq!(state.toggle(Metric::Ram), Some(true));
@@ -1096,7 +1351,7 @@ mod tests {
     #[test]
     fn fr_8_ac3_refused_toggle_keeps_config() {
         let _g = render::gdi_lock();
-        let mut config = Config::default();
+        let mut config = digits();
         config.icons.cpu = false;
         config.icons.ram = false;
         let mut state = State::new(config.clone()).expect("state");
@@ -1114,7 +1369,7 @@ mod tests {
         let dir = temp_cfg("save");
         let _ = std::fs::remove_dir_all(&dir);
         let path = config::path_in(&dir);
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         state.config_path = Some(path.clone());
         assert_eq!(state.toggle(Metric::Cpu), Some(false));
         state.save_config();
@@ -1126,7 +1381,7 @@ mod tests {
     #[test]
     fn fr_4_hidden_slot_updates_without_apply() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         assert_eq!(state.toggle(Metric::Cpu), Some(false));
         state
             .update_to(Metric::Cpu, "42".into(), "tip".into(), |_, _, _| {
@@ -1166,7 +1421,7 @@ mod tests {
     }
 
     fn state_with_gpu(reads: &[Option<u32>]) -> State {
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         state.set_gpu(Gpu::new(
             Box::new(FakeGpu(reads.iter().copied().collect())),
             state.config.gpu_interval(),
@@ -1178,7 +1433,7 @@ mod tests {
     #[test]
     fn fr_6_ac1_init_error_hides_icon() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         assert!(!state.slots[Metric::Gpu as usize].visible);
         let t0 = Instant::now();
         for n in 0..10 {
@@ -1237,7 +1492,7 @@ mod tests {
     #[test]
     fn fr_5_ac6_stopped_timer_not_redrawn() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         let before = state.slots[Metric::Timer as usize].icon.handle();
         let t0 = Instant::now();
         for n in 0..120 {
@@ -1252,7 +1507,7 @@ mod tests {
     #[test]
     fn fr_5_ac6_running_countdown_redraws_only_on_change() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         let t0 = Instant::now();
         state.timer = Timer::new(Mode::Countdown(Duration::from_secs(120)));
         state.timer.toggle(t0);
@@ -1284,7 +1539,7 @@ mod tests {
     #[test]
     fn fr_5_ac5_notification_once() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         let t0 = Instant::now();
         state.timer_command(MenuCommand::Countdown(0), t0);
         let mut notified = 0;
@@ -1300,7 +1555,7 @@ mod tests {
     #[test]
     fn fr_5_ac2_finished_reported_when_apply_fails() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         let t0 = Instant::now();
         // Zero length: the icon text stays «0», only the tip changes, so the apply error is returned.
         state.timer = Timer::new(Mode::Countdown(Duration::ZERO));
@@ -1333,7 +1588,7 @@ mod tests {
     #[test]
     fn fr_5_ac4_toggle_shows_at_once() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         let t0 = Instant::now();
         let t1 = t0 + Duration::from_secs(5);
         state.toggle_timer(t0);
@@ -1362,7 +1617,7 @@ mod tests {
     #[test]
     fn fr_7_ac6_absent_keeps_icon_hidden() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         assert!(!state.mouse_to(Update::Absent, |_, _, _| panic!("apply")));
         assert!(!state.slots[Metric::Mouse as usize].visible);
         let other = Style {
@@ -1383,7 +1638,7 @@ mod tests {
     #[test]
     fn fr_7_ac6_first_state_shows_icon() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         let no_apply = |_: u32, _: &OwnedIcon, _: &str| -> Result<(), Error> { panic!("apply") };
         assert!(!state.mouse_to(Update::Absent, no_apply));
         assert!(state.mouse_to(st(40, true, false), no_apply));
@@ -1397,7 +1652,7 @@ mod tests {
     #[test]
     fn fr_7_ac6_dock_turns_green_and_back() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         state.mouse_to(st(40, true, false), |_, _, _| Ok(()));
         let mut applies = 0;
         let mut redraws = 0;
@@ -1410,7 +1665,7 @@ mod tests {
             }));
             let slot = &state.slots[Metric::Mouse as usize];
             redraws += u32::from(slot.icon.handle() != before);
-            assert_eq!((slot.text.as_str(), slot.charging), ("40", charging));
+            assert_eq!((slot.text.as_str(), slot.look.charging), ("40", charging));
             assert_eq!(slot.tip, tip);
         }
         assert_eq!((redraws, applies), (2, 2));
@@ -1419,13 +1674,13 @@ mod tests {
     #[test]
     fn fr_7_ac6_asleep_and_lost_show_dash() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         state.mouse_to(st(40, true, false), |_, _, _| Ok(()));
         // asleep on the dock: charging byte 1, still a plain dash
         state.mouse_to(st(40, false, true), |_, _, _| Ok(()));
         let slot = &state.slots[Metric::Mouse as usize];
         assert_eq!(
-            (slot.text.as_str(), slot.charging),
+            (slot.text.as_str(), slot.look.charging),
             (render::NO_VALUE, false)
         );
         assert_eq!(slot.tip, "Мышь: спит");
@@ -1439,7 +1694,7 @@ mod tests {
     #[test]
     fn fr_7_lost_shows_hidden_slot_as_dash() {
         let _g = render::gdi_lock();
-        let mut state = State::new(Config::default()).expect("state");
+        let mut state = State::new(digits()).expect("state");
         assert!(state.mouse_to(Update::Lost, |_, _, _| Ok(())));
         assert!(state.slots[Metric::Mouse as usize].visible);
     }
@@ -1462,5 +1717,293 @@ mod tests {
     fn fr_1_2_unrelated_message_is_ignored() {
         assert_eq!(classify(WM_PAINT, WPARAM(0), LPARAM(0), 0xC123), None);
         assert_eq!(classify(0, WPARAM(0), LPARAM(0), 0), None);
+    }
+
+    /// Shapes-mode state with icons drawn at `size`.
+    fn shape_state(size: i32) -> State {
+        let mut state = State::new(Config::default()).expect("state");
+        assert_eq!(state.style.icon_style, IconStyle::Shapes);
+        let style = Style {
+            size,
+            ..state.style
+        };
+        state.restyle_to(style, |_, _, _| Ok(())).expect("size");
+        state
+    }
+
+    /// Runs `update_look_to` on CPU; returns `(redrawn, applied)`.
+    fn cpu_look(state: &mut State, look: Look) -> (bool, bool) {
+        let before = state.slots[Metric::Cpu as usize].icon.handle();
+        let mut applied = false;
+        state
+            .update_look_to(Metric::Cpu, "x".into(), "t".into(), look, |_, _, _| {
+                applied = true;
+                Ok(())
+            })
+            .expect("update");
+        (
+            state.slots[Metric::Cpu as usize].icon.handle() != before,
+            applied,
+        )
+    }
+
+    fn lv(level: u8) -> Look {
+        Look {
+            level,
+            ..Look::default()
+        }
+    }
+
+    #[test]
+    fn fr_2_ac12_shapes_redraw_only_when_the_step_changes() {
+        let _g = render::gdi_lock();
+        let mut state = shape_state(16);
+        assert_eq!(cpu_look(&mut state, lv(50)), (true, true));
+        // 8 inner rows: 50 and 51 light the same four.
+        assert_eq!(cpu_look(&mut state, lv(51)), (false, false));
+        assert_eq!(state.slots[Metric::Cpu as usize].look.level, 51);
+        assert_eq!(cpu_look(&mut state, lv(100)), (true, true));
+    }
+
+    #[test]
+    fn fr_2_ac12_tone_and_charging_changes_redraw_once() {
+        let _g = render::gdi_lock();
+        let mut state = shape_state(16);
+        cpu_look(&mut state, lv(50));
+        let warn = Look {
+            tone: theme::Tone::Warn,
+            ..lv(50)
+        };
+        assert_eq!(cpu_look(&mut state, warn), (true, true));
+        assert_eq!(cpu_look(&mut state, warn), (false, false));
+        let charging = Look {
+            charging: true,
+            ..warn
+        };
+        assert_eq!(cpu_look(&mut state, charging), (true, true));
+        assert_eq!(cpu_look(&mut state, charging), (false, false));
+    }
+
+    #[test]
+    fn fr_2_ac9_slot_pixels_equal_the_shape() {
+        let _g = render::gdi_lock();
+        let mut state = shape_state(16);
+        let look = Look {
+            level: 75,
+            tone: theme::Tone::Crit,
+            charging: false,
+        };
+        cpu_look(&mut state, look);
+        let c = state.style.shapes;
+        let want = shapes::shape(
+            shapes::Kind::Cpu,
+            75,
+            16,
+            &shapes::Style {
+                fill: c.fill(theme::Tone::Crit),
+                outline: c.outline,
+                track: c.track,
+                accent: c.accent,
+                charging: false,
+            },
+        )
+        .expect("shape");
+        assert_eq!(
+            icon_pixels(&state.slots[Metric::Cpu as usize].icon, 16),
+            want
+        );
+    }
+
+    #[test]
+    fn fr_2_ac9_icon_style_change_redraws_every_visible_slot_once() {
+        let _g = render::gdi_lock();
+        let mut state = shape_state(16);
+        let digits = Style {
+            icon_style: IconStyle::Digits,
+            ..state.style
+        };
+        let mut calls = 0;
+        state
+            .restyle_to(digits, |_, _, _| {
+                calls += 1;
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(calls, 3);
+        let slot = &state.slots[Metric::Cpu as usize];
+        let want = render::pixels(&slot.text, 16, digits.color).expect("px");
+        assert_eq!(icon_pixels(&slot.icon, 16), want);
+    }
+
+    #[test]
+    fn fr_2_ac3_no_gdi_leak_over_10000_shape_icons() {
+        use windows::Win32::System::Threading::{
+            GR_GDIOBJECTS, GetCurrentProcess, GetGuiResources,
+        };
+        let _g = render::gdi_lock();
+        let state = shape_state(16);
+        let count = || {
+            // SAFETY: the current-process pseudo-handle is always valid.
+            unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) }
+        };
+        for size in [16, 32] {
+            let style = Style {
+                size,
+                ..state.style
+            };
+            drop(draw(Metric::Cpu, "", Look::default(), style).expect("warm-up"));
+            let before = count();
+            for i in 0..10_000u32 {
+                let look = Look {
+                    level: (i % 101) as u8,
+                    ..Look::default()
+                };
+                drop(draw(Metric::Cpu, "", look, style).expect("icon"));
+            }
+            assert_eq!(count(), before, "size {size}");
+        }
+    }
+
+    fn tone_of(state: &State, m: Metric, v: u32) -> theme::Tone {
+        state.look_for(m, Some(v), false).tone
+    }
+
+    #[test]
+    fn fr_2_ac11_default_thresholds_give_levels_and_tones() {
+        use theme::Tone::{Crit, Ok, Warn};
+        let _g = render::gdi_lock();
+        let s = State::new(Config::default()).expect("state");
+        let cpu = [(90, Ok), (91, Warn), (96, Crit)];
+        let ram = [(60, Ok), (61, Warn), (86, Crit)];
+        for (v, t) in cpu {
+            assert_eq!(tone_of(&s, Metric::Cpu, v), t);
+        }
+        for (v, t) in ram {
+            assert_eq!(tone_of(&s, Metric::Ram, v), t);
+        }
+        let hot = s.look_for(Metric::Gpu, Some(95), false);
+        assert_eq!((hot.level, hot.tone), (100, Crit));
+        let cold = s.look_for(Metric::Gpu, Some(25), false);
+        assert_eq!((cold.level, cold.tone), (0, Ok));
+        assert_eq!(s.look_for(Metric::Cpu, Some(42), false).level, 42);
+        for (v, charging, t) in [
+            (41, false, Ok),
+            (40, false, Warn),
+            (20, false, Crit),
+            (20, true, Ok),
+        ] {
+            let l = s.look_for(Metric::Mouse, Some(v), charging);
+            assert_eq!((l.tone, l.charging, l.level), (t, charging, v as u8));
+        }
+    }
+
+    #[test]
+    fn fr_2_ac11_no_value_is_level_0_no_tone() {
+        let _g = render::gdi_lock();
+        let s = State::new(Config::default()).expect("state");
+        for m in [Metric::Cpu, Metric::Ram, Metric::Gpu, Metric::Mouse] {
+            assert_eq!(s.look_for(m, None, false), Look::default());
+        }
+    }
+
+    #[test]
+    fn fr_2_ac11_mouse_asleep_and_lost_are_default_look() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        state.mouse_to(st(40, true, true), |_, _, _| Ok(()));
+        assert_eq!(
+            state.slots[Metric::Mouse as usize].look.tone,
+            theme::Tone::Ok
+        );
+        state.mouse_to(st(15, false, true), |_, _, _| Ok(()));
+        assert_eq!(state.slots[Metric::Mouse as usize].look, Look::default());
+        state.mouse_to(st(15, true, false), |_, _, _| Ok(()));
+        assert_eq!(
+            state.slots[Metric::Mouse as usize].look.tone,
+            theme::Tone::Crit
+        );
+        state.mouse_to(Update::Lost, |_, _, _| Ok(()));
+        assert_eq!(state.slots[Metric::Mouse as usize].look, Look::default());
+    }
+
+    #[test]
+    fn fr_2_ac11_gpu_to_stores_level_and_tone() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        state.set_gpu(Gpu::new(
+            Box::new(FakeGpu([Some(95)].into_iter().collect())),
+            state.config.gpu_interval(),
+            crate::sources::gpu::GPU_RETRY,
+        ));
+        state.gpu_to(Instant::now(), |_, _, _| Ok(()));
+        let look = state.slots[Metric::Gpu as usize].look;
+        assert_eq!((look.level, look.tone), (100, theme::Tone::Crit));
+    }
+
+    #[test]
+    fn fr_2_ac11_custom_config_changes_the_tone() {
+        let _g = render::gdi_lock();
+        let cfg = Config {
+            cpu_warn: 50,
+            ..Config::default()
+        };
+        let s = State::new(cfg).expect("state");
+        assert_eq!(tone_of(&s, Metric::Cpu, 51), theme::Tone::Warn);
+    }
+
+    #[test]
+    fn fr_2_ac11_digits_tone_only_change_does_not_redraw() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(digits()).expect("state");
+        let mut run = |t| {
+            let text = state.slots[Metric::Cpu as usize].text.clone();
+            let before = state.slots[Metric::Cpu as usize].icon.handle();
+            let tip = state.slots[Metric::Cpu as usize].tip.clone();
+            let look = Look {
+                tone: t,
+                ..Look::default()
+            };
+            state
+                .update_look_to(Metric::Cpu, text, tip, look, |_, _, _| {
+                    panic!("apply on a tone-only change")
+                })
+                .expect("update");
+            state.slots[Metric::Cpu as usize].icon.handle() != before
+        };
+        assert!(!run(theme::Tone::Ok));
+        assert!(!run(theme::Tone::Crit));
+    }
+
+    #[test]
+    fn fr_2_ac11_theme_change_recolours_a_warn_slot() {
+        let _g = render::gdi_lock();
+        let mut state = shape_state(16);
+        let warn = Look {
+            level: 75,
+            tone: theme::Tone::Warn,
+            charging: false,
+        };
+        cpu_look(&mut state, warn);
+        let before = icon_pixels(&state.slots[Metric::Cpu as usize].icon, 16);
+        let style = Style {
+            shapes: if state.style.shapes == theme::SHAPES_LIGHT {
+                theme::SHAPES_DARK
+            } else {
+                theme::SHAPES_LIGHT
+            },
+            ..state.style
+        };
+        let mut calls = 0;
+        state
+            .restyle_to(style, |_, _, _| {
+                calls += 1;
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(calls, 3);
+        assert_ne!(
+            icon_pixels(&state.slots[Metric::Cpu as usize].icon, 16),
+            before
+        );
     }
 }
