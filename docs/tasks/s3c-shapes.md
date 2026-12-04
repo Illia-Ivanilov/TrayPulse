@@ -80,7 +80,7 @@ Rule for every remaining task: from T8 on `Config::default().icon_style` is `Sha
 - **Done**: the ring shrinks / grows in the app; check command green. **Status: done.**
 - **Depends on**: T8 (independent of T9).
 
-### S3C-T11 – Menu item «Фигуры» (FR-2 AC9)
+### S3C-T11 – Menu item «Фигуры» (FR-2 AC9) – DONE
 - **Files**: `src/text.rs`, `src/app.rs`, `src/main.rs`.
 - **What**: `text::MENU_SHAPES = "Фигуры"`; `MenuCommand::ToggleShapes` (id 7, added to `FIXED`); `menu_items(visible, minutes, autostart, shapes: bool)` places it after «RAM», before «Автозапуск», checked = shapes; `pub fn set_icon_style(&mut self, s: IconStyle, apply) -> Result<(), Error>` sets `config.icon_style` and calls `restyle_to(Style { icon_style: s, ..self.style }, apply)` (every visible icon redrawn once, nothing if unchanged); `main.rs`: the menu reads `config.icon_style`, the command flips it, applies with `tray::modify` and calls `save_config`.
 - **Tests**: `fr_5_ac4_menu_commands_round_trip` and `fr_5_ac4_menu_items_order` include the new item (checked in shapes mode, unchecked in digits); `set_icon_style(Digits)` from shapes calls `apply` once per visible slot and the pixels equal `render::pixels`; setting the same style again: no `apply`; toggle then `save_config` then `config::load` round trip in a temp folder gives `Digits`.

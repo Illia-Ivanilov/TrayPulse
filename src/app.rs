@@ -60,6 +60,7 @@ pub enum MenuCommand {
     ToggleCpu,
     ToggleRam,
     ToggleAutostart,
+    ToggleShapes,
     Stopwatch,
     Reset,
     /// Index into `config.timer_minutes`.
@@ -67,7 +68,8 @@ pub enum MenuCommand {
 }
 
 impl MenuCommand {
-    const FIXED: [MenuCommand; 6] = [
+    const FIXED: [MenuCommand; 7] = [
+        MenuCommand::ToggleShapes,
         MenuCommand::Exit,
         MenuCommand::ToggleCpu,
         MenuCommand::ToggleRam,
@@ -84,6 +86,7 @@ impl MenuCommand {
             MenuCommand::Stopwatch => 4,
             MenuCommand::Reset => 5,
             MenuCommand::ToggleAutostart => 6,
+            MenuCommand::ToggleShapes => 7,
             MenuCommand::Countdown(i) => COUNTDOWN_BASE + i as u16,
         }
     }
@@ -102,6 +105,7 @@ pub fn menu_items(
     visible: [bool; 5],
     minutes: &[u32],
     autostart: bool,
+    shapes: bool,
 ) -> Vec<(u16, String, bool)> {
     let mut items = vec![(
         MenuCommand::Stopwatch.id(),
@@ -126,6 +130,11 @@ pub fn menu_items(
         MenuCommand::ToggleRam.id(),
         text::MENU_RAM.into(),
         visible[Metric::Ram as usize],
+    ));
+    items.push((
+        MenuCommand::ToggleShapes.id(),
+        text::MENU_SHAPES.into(),
+        shapes,
     ));
     items.push((
         MenuCommand::ToggleAutostart.id(),
@@ -671,6 +680,24 @@ impl State {
         Ok(())
     }
 
+    /// Switches between shapes and digits: visible icons are redrawn once, nothing happens if
+    /// `s` is already active. The config follows only after the redraw succeeded.
+    pub fn set_icon_style(
+        &mut self,
+        s: IconStyle,
+        apply: impl FnMut(u32, &OwnedIcon, &str) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.restyle_to(
+            Style {
+                icon_style: s,
+                ..self.style
+            },
+            apply,
+        )?;
+        self.config.icon_style = s;
+        Ok(())
+    }
+
     /// Shows `text` and `tip` on the metric's icon. No redraw if the text is unchanged, no
     /// `apply` if nothing changed; a hidden slot only stores the values.
     #[cfg(test)]
@@ -1069,6 +1096,7 @@ mod tests {
             MenuCommand::Stopwatch,
             MenuCommand::Reset,
             MenuCommand::ToggleAutostart,
+            MenuCommand::ToggleShapes,
         ];
         all.extend((0..config::MAX_TIMERS as u8).map(MenuCommand::Countdown));
         for c in &all {
@@ -1093,7 +1121,7 @@ mod tests {
     #[test]
     fn fr_5_ac4_menu_items_order() {
         let minutes = digits().timer_minutes;
-        let items = menu_items([true, false, true, true, true], &minutes, true);
+        let items = menu_items([true, false, true, true, true], &minutes, true, false);
         let shape: Vec<(u16, &str, bool)> =
             items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
         let mut expected = vec![(4, "Секундомер", false)];
@@ -1106,16 +1134,70 @@ mod tests {
             (0, "", false),
             (2, "CPU", true),
             (3, "RAM", false),
+            (7, "Фигуры", false),
             (6, "Автозапуск", true),
             (0, "", false),
             (1, "Выход", false),
         ]);
         assert_eq!(shape, expected);
+        let on = menu_items([true; 5], &minutes, true, true);
+        assert!(on.contains(&(7, "Фигуры".to_string(), true)));
+    }
+
+    #[test]
+    fn fr_2_ac9_set_icon_style_redraws_once_per_visible_icon() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        assert_eq!(state.style.icon_style, IconStyle::Shapes);
+        let mut ids = Vec::new();
+        state
+            .set_icon_style(IconStyle::Digits, |id, _, _| {
+                ids.push(id);
+                Ok(())
+            })
+            .expect("style");
+        let want: Vec<u32> = state
+            .slots
+            .iter()
+            .filter(|s| s.visible)
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(ids, want);
+        assert!(!ids.is_empty());
+        assert_eq!(state.config.icon_style, IconStyle::Digits);
+        let style = state.style;
+        assert_eq!(style.icon_style, IconStyle::Digits);
+        for slot in state.slots.iter().filter(|s| s.visible) {
+            let want =
+                render::pixels(&slot.text, style.size, style.slot_color(false)).expect("pixels");
+            assert_eq!(icon_pixels(&slot.icon, style.size), want);
+        }
+        // Same style again: nothing is applied.
+        state
+            .set_icon_style(IconStyle::Digits, |_, _, _| panic!("apply on same style"))
+            .expect("same");
+    }
+
+    #[test]
+    fn fr_2_ac9_icon_style_toggle_then_save_round_trip() {
+        let _g = render::gdi_lock();
+        let dir = temp_cfg("style");
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = config::path_in(&dir);
+        let mut state = State::new(Config::default()).expect("state");
+        state.config_path = Some(path.clone());
+        state
+            .set_icon_style(IconStyle::Digits, |_, _, _| Ok(()))
+            .expect("style");
+        state.save_config();
+        let c = config::load(&path, |_, _| panic!("no log"));
+        assert_eq!(c.icon_style, IconStyle::Digits);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn fr_8_ac1_custom_timer_list_in_menu() {
-        let items = menu_items([true; 5], &[3, 90], false);
+        let items = menu_items([true; 5], &[3, 90], false, true);
         let timers: Vec<_> = items
             .iter()
             .filter(|(i, _, _)| (100..110).contains(i))

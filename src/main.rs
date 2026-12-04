@@ -144,17 +144,18 @@ unsafe extern "system" fn wnd_proc(
         }
         Some(Event::ShowMenu { x, y }) => {
             // No state: re-entered during a Shell call; the user can right-click again.
-            let Some((vis, minutes)) = STATE.with_borrow(|s| {
+            let Some((vis, minutes, shapes)) = STATE.with_borrow(|s| {
                 s.as_ref().map(|s| {
                     (
                         Metric::ALL.map(|m| s.slots[m as usize].visible),
                         s.config.timer_minutes.clone(),
+                        s.config.icon_style == config::IconStyle::Shapes,
                     )
                 })
             }) else {
                 return LRESULT(0);
             };
-            let items = app::menu_items(vis, &minutes, autostart::menu_checked());
+            let items = app::menu_items(vis, &minutes, autostart::menu_checked(), shapes);
             let items: Vec<_> = items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
             match tray::OwnedMenu::new(&items) {
                 Ok(menu) => tray::show_menu(hwnd, &menu, x, y),
@@ -192,6 +193,19 @@ unsafe extern "system" fn wnd_proc(
                 s.timer_command(c, Instant::now());
                 s.refresh_timer(hwnd);
                 arm_end_timer(s, hwnd);
+            });
+            return LRESULT(0);
+        }
+        Some(Event::Command(MenuCommand::ToggleShapes)) => {
+            with_state(|s| {
+                let next = match s.config.icon_style {
+                    config::IconStyle::Shapes => config::IconStyle::Digits,
+                    config::IconStyle::Digits => config::IconStyle::Shapes,
+                };
+                match s.set_icon_style(next, |id, icon, tip| tray::modify(hwnd, id, icon, tip)) {
+                    Ok(()) => s.save_config(),
+                    Err(e) => log::log("ERROR", &e.to_string()),
+                }
             });
             return LRESULT(0);
         }
