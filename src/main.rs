@@ -7,6 +7,8 @@ mod error;
 mod font;
 mod log;
 mod render;
+#[allow(dead_code)] // wired in S3C-T8
+mod shapes;
 mod sources;
 mod text;
 mod theme;
