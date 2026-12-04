@@ -91,3 +91,20 @@ Q-SH6 – Leftovers from the request
 - The «check by hand» list goes to the end of the task file and the final report.
 
 Status of Q-SH1…Q-SH5 (2026-12-04): RESOLVED, the user accepted all recommendations with these changes. Q-SH2: the new request supersedes FR-11 for shapes (green/yellow/red, RAM coloured, blue timer); colour defaults are constants in `theme.rs`, `[colors.dark]` / `[colors.light]` in the config are an optional override (no table = constants); defaults RAM warn 60 / crit 85, mouse yellow at ≤ 40 %, red at ≤ 20 % (inclusive, unlike FR-11 «strictly less»; shapes use the inclusive rule), CPU and GPU keep the FR-11 defaults; digits mode stays as FR-11. Branch: FR-11 is merged into `develop` first; T3–T7 (no config) are done before that. Q-SH3: GPU level outside the scale is clamped to its ends. Q-SH5: the 24 px sheet shows both variants, labelled; the «picture» variant at 24 px is the 20 px picture centred (own 24 px art is drawn only if the user picks pictures).
+
+Q-SC – Status colours on the icons (new requirement, not in SPEC)
+Problem: the request: digits keep the theme colour while all is fine and turn orange/red when attention is needed (CPU above 90 %, GPU above 80 °C, mouse below 20 %; charging stays green; optionally the Windows accent colour for the timer). SPEC has no such requirement, so scope and numbers must be decided before any code. Open points:
+1. Red thresholds: the request gives only the orange ones for CPU and GPU. RAM is not mentioned. Mouse has red only.
+2. Where the numbers live: SPEC says tunables are configuration, so thresholds go to `config.toml` (new keys). Colours themselves stay constants in `theme.rs` next to `CHARGE_*`, in light/dark pairs so they stay readable on both panels.
+3. Mouse charging and below 20 % at once.
+4. Timer accent colour: `AccentColor` in the registry is undocumented like `SystemUsesLightTheme`; the accent can be too dark on a dark panel, and a constant accent carries no "attention" meaning.
+5. Flicker at a threshold (CPU jumps 89 ↔ 91 every second).
+Options (pros/cons):
+- 1: (a) CPU orange > 90, red > 95; GPU orange > 80, red > 90; mouse red < 20; RAM untouched. Pro: exactly the request plus one sensible red step, no invention for RAM. (b) also RAM like CPU. Con: not asked.
+- 3: charging wins (green). Pro: a docked mouse is not an alarm. Con: none visible.
+- 4: (a) skip the timer accent. Pro: no undocumented read, no contrast risk. (b) accent only while the timer runs, with a luminance check against the panel. Con: extra code and a heuristic.
+- 5: (a) no hysteresis, colour follows each sample; an icon is redrawn only when text or colour changes. Pro: simple, nothing to tune. (b) 2-point hysteresis. Con: one more tunable.
+Recommendation: 1a, config keys `cpu_warn`/`cpu_crit`, `gpu_warn`/`gpu_crit`, `mouse_low` with those defaults and clamping; colours as constants; 3 charging wins; 4a; 5a. Add SPEC FR-11 "Status colours" (threshold function pure and tested, colour pairs, config keys in §5, manual check on both themes) as a separate branch `feat/fr-11-status-colors`, plan in `docs/tasks/s11-fr-11.md`, after you approve.
+What is blocked: SPEC edit, the plan and all code.
+
+Status of Q-SC (2026-12-03): RESOLVED, the user accepted all recommendations (1a, config keys, charging wins, no timer accent, no hysteresis). SPEC FR-11 and `docs/tasks/s14-fr-11.md` written.

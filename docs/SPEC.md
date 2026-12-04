@@ -32,6 +32,10 @@ One role: the person who runs the program on their own PC. No accounts, no netwo
 - Settings in one file under `%APPDATA%`; autostart via the current user's `Run` registry key.
 - One exe, no installer, no VC++ Redistributable (static CRT).
 
+**After 0.1, approved** (requested by the user, 2026-12-03)
+
+- Stage 14: status colours on the icons (FR-11).
+
 **After MVP** (do not implement)
 
 1. Stage 10: Bluetooth LE battery (GATT Battery Service through WinRT in a background thread, notification subscription; the former stage 7, kept below as FR-10), AMD GPU, network (`GetIfTable2`), Logitech dongle (HID++ via `hidapi`), then Razer. Each device tested on real hardware.
@@ -162,13 +166,24 @@ All WinRT lives in one background `std::thread` with `RoInitialize(RO_INIT_MULTI
 - AC5: submenu «Устройство» lists devices; an empty list shows «Нет устройств с данными о заряде».
 - AC6 (manual): level matches "Settings – Bluetooth & devices"; turning the mouse off gives «–», turning it on restores the value within a minute, no crash; the mouse does not drain noticeably faster (otherwise poll less often); Private Bytes with active WinRT ≤ 10 MB.
 
+### FR-11 Status colours (stage 14, after release 0.1)
+
+Digits keep the theme colour while all is fine and change colour when attention is needed. Thresholds are configuration (§5); the colours are constants in `theme.rs`, in light/dark pairs so they stay readable on both panels. Not in this stage: RAM colouring, the Windows accent colour for the timer (undocumented registry value, contrast risk, no meaning), hysteresis, a settings window.
+
+- AC1: a pure function maps a value to a tone `Normal` / `Warn` / `Crit`: rising metrics (CPU %, GPU °C) are `Warn` above `warn`, `Crit` above `crit` (strictly greater); the mouse battery is `Crit` below `mouse_low` (strictly less) and has no `Warn`. «No value» is always `Normal`. Tested at, one below and one above every threshold, and for `None`.
+- AC2: defaults `cpu_warn` 90, `cpu_crit` 95, `gpu_warn` 80, `gpu_crit` 90, `mouse_low` 20; all in `config.toml` with `#[serde(default)]`, clamped (percentages 1–100, temperatures 30–120 °C, `crit` not below `warn`), and a clamped value is logged like the other settings.
+- AC3: colours per tone for the light and the dark panel, at least 3 : 1 contrast against the assumed panel colour (tested); orange for `Warn`, red for `Crit`.
+- AC4: charging wins: a charging mouse is green at any level. Priority `Charging` > `Crit` > `Warn` > `Normal`.
+- AC5: an icon is redrawn only when its text or its tone changes (counted in a test with a fake `apply`); a theme change recolours every tone; a failed redraw keeps the old icon as today.
+- AC6 (manual): load the CPU past 90 % and past 95 %, heat the GPU past 80 °C / 90 °C (or lower the thresholds in `config.toml`), let the mouse drop below 20 %: digits turn orange / red and return to the theme colour when the value drops; the colours are readable on the light and the dark panel; docking a low mouse turns it green.
+
 ## 5. Data model
 
 No database. Two local files and one registry value:
 
 | Item | Location | Content |
 | --- | --- | --- |
-| Config | `%APPDATA%\traypulse\config.toml` | Visible icons, timer durations, polling tunables |
+| Config | `%APPDATA%\traypulse\config.toml` | Visible icons, timer durations, polling tunables, status-colour thresholds |
 | Log | `%LOCALAPPDATA%\traypulse\traypulse.log` | Errors, source init failures, ignored values, panics |
 | Autostart | `HKCU\...\Run\traypulse` | Quoted exe path |
 
@@ -236,6 +251,7 @@ The `/run-stage` loop starts at stage 2. Stage 1 is manual and already done.
 | 7. Mouse battery through the dongle | FR-7 | Same, plus manual checks of FR-7 |
 | 8. Settings and autostart | FR-8 | Same, plus manual checks of FR-8 |
 | 9. Release 0.1 | FR-9, NFR-1–5 | All "MVP is done when" items ticked |
+| 14. Status colours | FR-11 | Same, plus manual checks of FR-11 (after release 0.1) |
 | 10–13 | After MVP (stage 10 includes Bluetooth LE battery, FR-10) | Not planned now |
 
 A stage is done when the check command is green, CI is green and the manual checks passed.
