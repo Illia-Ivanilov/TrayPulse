@@ -123,6 +123,112 @@ pub fn place(sprite: &[u32], fit: Fit, t: u32) -> Vec<u32> {
     canvas
 }
 
+/// Rows of the grid that contain an `o` cell, top to bottom.
+fn o_rows(grid: &Grid) -> Vec<usize> {
+    let s = grid.size as usize;
+    (0..s)
+        .filter(|&y| grid.a.iter().skip(y * s).take(s).any(|&c| c == b'o'))
+        .collect()
+}
+
+/// Row fill of `n` fill rows at `level` as whole rows and a fraction index (0 none, 1 = 1/3,
+/// 2 = 2/3). Integer form of the script: `x = level * n / 100`, fraction `< 1/6` skip,
+/// `< 1/2` 1/3, `< 5/6` 2/3, else one more full row.
+fn row_fill(n: usize, level: u8) -> (usize, u8) {
+    let v = usize::from(level.min(100)) * n;
+    let (full, rem) = (v / 100, v % 100);
+    match rem {
+        r if r * 6 < 100 => (full, 0),
+        r if r * 2 < 100 => (full, 1),
+        r if r * 6 < 500 => (full, 2),
+        _ => (full + 1, 0),
+    }
+}
+
+/// Redraw key: equal keys give equal sprites. Rows icons: `full * 3 + fraction index` of the
+/// row fill; ring: `level`.
+#[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
+pub fn step(grid: &Grid, ring: bool, level: u8) -> u16 {
+    if ring {
+        return u16::from(level.min(100));
+    }
+    let (full, frac) = row_fill(o_rows(grid).len(), level);
+    (full * 3 + usize::from(frac)) as u16
+}
+
+/// Straight-alpha ARGB sprite (`size*size`) of one grid, Shaded. `level` 0..=100; `paint.fill`
+/// `None` is the empty silhouette. The ring fill (`ring = true`) comes in S3D-T5: for now only
+/// the outline and the bolt are drawn.
+#[cfg_attr(not(test), allow(dead_code))] // wired in S3D-T7
+pub fn sprite(grid: &Grid, ring: bool, level: u8, paint: &Paint) -> Vec<u32> {
+    let s = grid.size as usize;
+    let rows = o_rows(grid);
+    // Fill alpha per row, bottom-up: full rows 255, then one partial row.
+    let mut row_alpha = vec![0u8; s];
+    let mut top = None;
+    if !ring && paint.fill.is_some() {
+        let (full, frac) = row_fill(rows.len(), level);
+        for (i, &y) in rows.iter().rev().enumerate() {
+            let a = match i {
+                i if i < full => 255,
+                i if i == full => [0, 85, 170][usize::from(frac)],
+                _ => 0,
+            };
+            if a > 0 {
+                row_alpha[y] = a;
+                top = Some(y);
+            }
+        }
+    }
+    let argb = |a: u8, rgb: u32| u32::from(a) << 24 | rgb;
+    grid.a
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            let y = i / s;
+            match c {
+                b'#' | b'+' | b':' | b'=' | b'-' => {
+                    let a = match c {
+                        b'#' => 255,
+                        b'+' => 168,
+                        b':' => 84,
+                        b'=' => 140,
+                        _ => 128,
+                    };
+                    let d = grid.b.as_ref().and_then(|b| b.get(i)).copied();
+                    let k = d
+                        .filter(|d| (b'1'..=b'5').contains(d))
+                        .map_or(2, |d| d - b'1');
+                    argb(a, paint.outline[usize::from(k)])
+                }
+                b'o' => match paint.fill {
+                    Some(fill) if row_alpha[y] > 0 => {
+                        let l = if Some(y) == top {
+                            b'h'
+                        } else {
+                            grid.b
+                                .as_ref()
+                                .and_then(|b| b.get(i))
+                                .copied()
+                                .unwrap_or(b'n')
+                        };
+                        let k = match l {
+                            b'h' => 1,
+                            b'd' => 2,
+                            b'g' => 3,
+                            _ => 0,
+                        };
+                        argb(row_alpha[y], fill[k])
+                    }
+                    _ => 0,
+                },
+                b'z' => argb(255, paint.bolt),
+                _ => 0,
+            }
+        })
+        .collect()
+}
+
 fn err(line: usize, reason: &'static str) -> Error {
     Error::Grid { line, reason }
 }
@@ -519,5 +625,251 @@ mod tests {
     #[test]
     fn fr_2_ac10_crlf_text_parses() {
         assert!(parse(&PRO.replace('\n', "\r\n")).is_ok());
+    }
+
+    const PAINT: Paint = Paint {
+        outline: [0x110000, 0x220000, 0x330000, 0x440000, 0x550000],
+        fill: Some([0xAA0000, 0xBB0000, 0xCC0000, 0xDD0000]),
+        bolt: 0xEE0000,
+    };
+    const NO_DATA: Paint = Paint {
+        fill: None,
+        ..PAINT
+    };
+
+    fn pro() -> Grids {
+        parse(PRO).expect("shipped art parses")
+    }
+
+    fn cpu16(level: u8) -> Vec<u32> {
+        let g = pro();
+        sprite(g.get(Icon::Cpu, 16).expect("grid"), false, level, &PAINT)
+    }
+
+    /// Alpha of the `o` cell in column 5 of CPU 16 at `row` (rows 3..=12 are `o` rows).
+    fn alpha_at(px: &[u32], x: usize, y: usize) -> u32 {
+        px[y * 16 + x] >> 24
+    }
+
+    #[test]
+    fn fr_2_ac10_row_fill_boundaries_cpu16() {
+        // (level, alpha of row 10, the first row above the two full rows at level 25)
+        for (level, a) in [(21, 0), (22, 85), (24, 85), (25, 170), (28, 170), (29, 255)] {
+            // x = level * 10 / 100 = 2.1, 2.2, 2.4, 2.5, 2.8, 2.9
+            let px = cpu16(level);
+            assert_eq!(alpha_at(&px, 5, 10), a, "level {level}");
+            assert_eq!(alpha_at(&px, 5, 12), 255);
+            assert_eq!(alpha_at(&px, 5, 11), 255);
+            assert_eq!(alpha_at(&px, 5, 9), 0);
+        }
+        let g = pro();
+        let grid = g.get(Icon::Cpu, 16).expect("grid");
+        assert_eq!(step(grid, false, 29), step(grid, false, 30));
+        assert_ne!(step(grid, false, 28), step(grid, false, 29));
+    }
+
+    #[test]
+    fn fr_2_ac10_level_25_top_row_is_h_and_partial() {
+        let px = cpu16(25);
+        // row 10 is the partial row (2/3 = 170) painted `h`; row 11 is by letter (`n`)
+        assert_eq!(px[10 * 16 + 5], 0xAA_BB0000);
+        assert_eq!(px[11 * 16 + 5], 0xFF_AA0000);
+    }
+
+    #[test]
+    fn fr_2_ac10_cpu16_at_50_matches_hand_values() {
+        let px = cpu16(50);
+        // rows 8..=12 filled, row 8 is the top row (`h`), rows 3..=7 transparent
+        assert_eq!(px[8 * 16 + 5], 0xFF_BB0000);
+        assert_eq!(px[8 * 16 + 12], 0xFF_BB0000);
+        assert_eq!(px[9 * 16 + 5], 0xFF_AA0000); // B `n`
+        assert_eq!(px[9 * 16 + 3], 0xFF_BB0000); // B `h`
+        assert_eq!(px[9 * 16 + 12], 0xFF_CC0000); // B `d`
+        assert_eq!(px[12 * 16 + 5], 0xFF_CC0000); // B `d`
+        for y in 3..8 {
+            assert_eq!(px[y * 16 + 7], 0, "row {y}");
+        }
+        // outline: `#` (4,0), `:` (2,2), `=` (4,4), all digit 2, and `.` (0,0)
+        assert_eq!(px[4], 0xFF_220000);
+        assert_eq!(px[2 * 16 + 2], 0x54_220000);
+        assert_eq!(px[4 * 16 + 4], 0x8C_220000);
+        assert_eq!(px[0], 0);
+    }
+
+    #[test]
+    fn fr_2_ac10_level_0_and_100_and_no_data() {
+        let g = pro();
+        for icon in [
+            Icon::Cpu,
+            Icon::Ram,
+            Icon::Gpu,
+            Icon::Mouse,
+            Icon::MouseCharging,
+        ] {
+            for size in SIZES {
+                let grid = g.get(icon, size).expect("grid");
+                let o_cells = |px: &[u32]| {
+                    grid.a
+                        .iter()
+                        .zip(px)
+                        .filter(|&(&c, &p)| c == b'o' && p != 0)
+                        .count()
+                };
+                let total = grid.a.iter().filter(|&&c| c == b'o').count();
+                assert_eq!(o_cells(&sprite(grid, false, 0, &PAINT)), 0);
+                assert_eq!(o_cells(&sprite(grid, false, 100, &PAINT)), total);
+                for level in [0, 50, 100] {
+                    assert_eq!(o_cells(&sprite(grid, false, level, &NO_DATA)), 0);
+                }
+            }
+        }
+        // top `o` row is `h` at 100: CPU 16 row 3
+        assert_eq!(cpu16(100)[3 * 16 + 5], 0xFF_BB0000);
+        // no data: outline is still drawn from the paint
+        let grid = g.get(Icon::Cpu, 16).expect("grid");
+        assert_eq!(sprite(grid, false, 50, &NO_DATA)[4], 0xFF_220000);
+    }
+
+    #[test]
+    fn fr_2_ac10_outline_alpha_by_symbol() {
+        let g = pro();
+        let mut seen = std::collections::HashSet::new();
+        for size in SIZES {
+            for icon in [
+                Icon::Cpu,
+                Icon::Ram,
+                Icon::Gpu,
+                Icon::Mouse,
+                Icon::MouseCharging,
+            ] {
+                let grid = g.get(icon, size).expect("grid");
+                let px = sprite(grid, false, 50, &PAINT);
+                for (&c, &p) in grid.a.iter().zip(&px) {
+                    let want = match c {
+                        b'#' => 255,
+                        b'+' => 168,
+                        b':' => 84,
+                        b'=' => 140,
+                        b'-' => 128,
+                        _ => continue,
+                    };
+                    assert_eq!(p >> 24, want);
+                    seen.insert(c);
+                }
+            }
+        }
+        assert_eq!(seen.len(), 5, "every outline symbol occurs in the art");
+    }
+
+    #[test]
+    fn fr_2_ac10_bolt_is_always_painted() {
+        let g = pro();
+        for size in SIZES {
+            let grid = g.get(Icon::MouseCharging, size).expect("grid");
+            for (level, paint) in [(0, PAINT), (100, PAINT), (50, NO_DATA)] {
+                let px = sprite(grid, false, level, &paint);
+                let mut bolts = 0;
+                for (&c, &p) in grid.a.iter().zip(&px) {
+                    if c == b'z' {
+                        assert_eq!(p, 0xFF_EE0000);
+                        bolts += 1;
+                    }
+                }
+                assert!(bolts > 0);
+            }
+        }
+    }
+
+    #[test]
+    fn fr_2_ac10_step_monotone_and_equal_step_equal_sprite() {
+        let g = pro();
+        for icon in [
+            Icon::Cpu,
+            Icon::Ram,
+            Icon::Gpu,
+            Icon::Mouse,
+            Icon::MouseCharging,
+        ] {
+            for size in SIZES {
+                let grid = g.get(icon, size).expect("grid");
+                let mut seen: Vec<(u16, Vec<u32>)> = Vec::new();
+                let mut last = 0;
+                for level in 0..=100 {
+                    let k = step(grid, false, level);
+                    assert!(k >= last);
+                    last = k;
+                    let px = sprite(grid, false, level, &PAINT);
+                    match seen.iter().find(|(key, _)| *key == k) {
+                        Some((_, old)) => assert_eq!(*old, px, "{icon:?} {size} level {level}"),
+                        None => seen.push((k, px)),
+                    }
+                }
+            }
+        }
+    }
+
+    /// The script's float rule (`fill_map`) for rows icons; level is exact (0, .25, .5, .75, 1).
+    fn script_alpha(n: usize, level: f64) -> Vec<u8> {
+        let xv = level * n as f64;
+        let mut full = xv.trunc() as usize;
+        let f = xv - xv.trunc();
+        let mut frac = if f < 1.0 / 6.0 {
+            0.0
+        } else if f < 0.5 {
+            1.0 / 3.0
+        } else if f < 5.0 / 6.0 {
+            2.0 / 3.0
+        } else {
+            1.0
+        };
+        if frac == 1.0 {
+            full += 1;
+            frac = 0.0;
+        }
+        (0..n)
+            .map(|i| {
+                let q = if i < full {
+                    1.0
+                } else if i == full {
+                    frac
+                } else {
+                    0.0
+                };
+                (q * 255.0_f64).round_ties_even() as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn fr_2_ac10_matches_the_script_at_sheet_levels() {
+        let g = pro();
+        for icon in [
+            Icon::Cpu,
+            Icon::Ram,
+            Icon::Gpu,
+            Icon::Mouse,
+            Icon::MouseCharging,
+        ] {
+            for size in SIZES {
+                let grid = g.get(icon, size).expect("grid");
+                let rows = o_rows(grid);
+                for level in [0u8, 25, 50, 75, 100] {
+                    let want = script_alpha(rows.len(), f64::from(level) / 100.0);
+                    let px = sprite(grid, false, level, &PAINT);
+                    let s = size as usize;
+                    for (i, &y) in rows.iter().rev().enumerate() {
+                        for x in 0..s {
+                            if grid.a[y * s + x] == b'o' {
+                                assert_eq!(
+                                    (px[y * s + x] >> 24) as u8,
+                                    want[i],
+                                    "{icon:?} {size} level {level} row {y}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
