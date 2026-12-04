@@ -1,5 +1,4 @@
-//! Pixel-grid art for the tray icons: parser for `assets/icons/TrayPulse grids PRO.txt`.
-//! Pure, std only. Rendering comes in later S3D tasks.
+//! Pixel-grid art: parser, fit/place, Shaded/Flat sprite, timer ring. Pure, std only.
 
 use crate::error::Error;
 
@@ -124,11 +123,9 @@ pub fn place(sprite: &[u32], fit: Fit, t: u32) -> Vec<u32> {
 }
 
 /// Rows of the grid that contain an `o` cell, top to bottom.
-fn o_rows(grid: &Grid) -> Vec<usize> {
+fn o_rows(grid: &Grid) -> impl Iterator<Item = usize> + '_ {
     let s = grid.size as usize;
-    (0..s)
-        .filter(|&y| grid.a.iter().skip(y * s).take(s).any(|&c| c == b'o'))
-        .collect()
+    (0..s).filter(move |&y| grid.a.iter().skip(y * s).take(s).any(|&c| c == b'o'))
 }
 
 /// Row fill of `n` fill rows at `level` as whole rows and a fraction index (0 none, 1 = 1/3,
@@ -151,7 +148,7 @@ pub fn step(grid: &Grid, ring: bool, level: u8) -> u16 {
     if ring {
         return u16::from(level.min(100));
     }
-    let (full, frac) = row_fill(o_rows(grid).len(), level);
+    let (full, frac) = row_fill(o_rows(grid).count(), level);
     (full * 3 + usize::from(frac)) as u16
 }
 
@@ -191,7 +188,7 @@ fn ring_alpha(c: u8) -> u8 {
 /// the empty silhouette. `ring = true` fills `o` cells by angle (timer, no top-row highlight).
 pub fn sprite(grid: &Grid, ring: bool, level: u8, paint: &Paint) -> Vec<u32> {
     let s = grid.size as usize;
-    let rows = o_rows(grid);
+    let rows: Vec<usize> = o_rows(grid).collect();
     // Fill alpha per row, bottom-up: full rows 255, then one partial row.
     let mut row_alpha = vec![0u8; s];
     let mut top = None;
@@ -238,25 +235,28 @@ pub fn sprite(grid: &Grid, ring: bool, level: u8, paint: &Paint) -> Vec<u32> {
                     argb(a, paint.outline[usize::from(k)])
                 }
                 b'o' => match paint.fill {
-                    Some(fill) if cell_alpha(i, y) > 0 => {
-                        let l = if Some(y) == top {
-                            b'h'
-                        } else {
-                            grid.b
-                                .as_ref()
-                                .and_then(|b| b.get(i))
-                                .copied()
-                                .unwrap_or(b'n')
-                        };
-                        let k = match l {
-                            b'h' => 1,
-                            b'd' => 2,
-                            b'g' => 3,
-                            _ => 0,
-                        };
-                        argb(cell_alpha(i, y), fill[k])
-                    }
-                    _ => 0,
+                    Some(fill) => match cell_alpha(i, y) {
+                        0 => 0,
+                        alpha => {
+                            let l = if Some(y) == top {
+                                b'h'
+                            } else {
+                                grid.b
+                                    .as_ref()
+                                    .and_then(|b| b.get(i))
+                                    .copied()
+                                    .unwrap_or(b'n')
+                            };
+                            let k = match l {
+                                b'h' => 1,
+                                b'd' => 2,
+                                b'g' => 3,
+                                _ => 0,
+                            };
+                            argb(alpha, fill[k])
+                        }
+                    },
+                    None => 0,
                 },
                 b'z' => argb(255, paint.bolt),
                 _ => 0,
@@ -1046,7 +1046,7 @@ mod tests {
         ] {
             for size in SIZES {
                 let grid = g.get(icon, size).expect("grid");
-                let rows = o_rows(grid);
+                let rows: Vec<usize> = o_rows(grid).collect();
                 for level in [0u8, 25, 50, 75, 100] {
                     let want = script_alpha(rows.len(), f64::from(level) / 100.0);
                     let px = sprite(grid, false, level, &PAINT);

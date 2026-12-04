@@ -73,7 +73,7 @@ One line each: date – decision – reason.
 2026-12-04 – Shapes (S3C): FR-11 (stage 14) reuses `theme::Tone`, `rising` and `falling` for digit colours instead of a second enum.
 2026-12-04 – Shapes (S3C): shape colours are constants in `theme.rs` copied from the approved preview; `examples/dump_icons.rs` keeps its own copy because it cannot import `theme.rs`, a mismatch only affects the preview sheets.
 2026-12-04 – Shapes (S3C): the redraw key is `shapes::step` (filled rows at 16–23 px, percent otherwise), plus tone and charging – a level change that does not move a pixel does not redraw.
-2026-12-04 – сетки заменяют вектор и картинки из PR #22, арт в .txt, источник истины – the pixel grids replace the vector and picture drawing of PR #22; the art lives in `assets/icons/TrayPulse grids PRO.txt` and is the source of truth.
+2026-12-04 – Grids (S3D): the pixel grids in `assets/icons/TrayPulse grids PRO.txt` replace the vector drawing and the 16/20 px pictures from PR #22; the art lives in the .txt and is the source of truth – one hand-drawn art file is easier to review and tune than code shapes.
 2026-12-04 – Grids (S3D): `fit(T)` ties go to the larger grid (32 -> 32x1, 48 -> 24x2, 64 -> 32x2) and an odd margin puts the extra pixel right/bottom, as the S3C pictures did.
 2026-12-04 – Grids (S3D): fill uses whole-number arithmetic on level and row count with the script thresholds (< 1/6, < 1/2, < 5/6), no float edge cases in the app.
 2026-12-04 – Grids (S3D): colour mixing rounds half to even like Python's `round`, so derived colours equal the script's.
@@ -81,3 +81,8 @@ One line each: date – decision – reason.
 2026-12-04 – Grids (S3D): `tools/render_grids.py` is reference only, not built and not run in CI; a deviation from it is a bug unless listed here.
 2026-12-04 – Grids (S3D): the timer is Flat at all sizes (user decision after the preview sheets); the five other shapes are Shaded.
 2026-12-04 – Grids (S3D): the 25/50/75 % status rule of the PRO header is used only by the `dump_icons` preview; the app uses the config thresholds, a charging mouse is always green with the real fill level.
+2026-12-04 – Grids (S3D): outline alpha bytes are 255/168/84/140/128 for `#` `+` `:` `=` `-` and fill coverage is 85/170/255 with straight alpha, instead of the script's blending over the panel – the sprite stays panel-independent and works on both themes.
+2026-12-04 – Grids (S3D): Q-G2 override rule – an override of ok/warn/crit sets only fill n, the other eight colours are derived from it; no new config keys.
+2026-12-04 – Grids (S3D): the redraw key is `full * 3 + frac` for row icons and `level` for the timer – equal key means equal pixels.
+2026-12-04 – Grids (S3D): grids are parsed once in `State::new` and a parse error fails start-up – the file is embedded and covered by a test, so an error cannot reach a user.
+2026-12-04 – Grids (S3D): `dump_icons` includes `theme`/`grids` via `#[path]` and no longer keeps its own palette copy (supersedes the S3C line that says it keeps its own copy).

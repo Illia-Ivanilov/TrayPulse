@@ -1,4 +1,4 @@
-//! Text colour from the Windows light/dark setting.
+//! Colours of the tray icons from the Windows light/dark setting.
 
 use crate::grids::Paint;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
