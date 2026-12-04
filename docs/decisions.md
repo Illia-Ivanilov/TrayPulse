@@ -73,3 +73,11 @@ One line each: date – decision – reason.
 2026-12-04 – Shapes (S3C): FR-11 (stage 14) reuses `theme::Tone`, `rising` and `falling` for digit colours instead of a second enum.
 2026-12-04 – Shapes (S3C): shape colours are constants in `theme.rs` copied from the approved preview; `examples/dump_icons.rs` keeps its own copy because it cannot import `theme.rs`, a mismatch only affects the preview sheets.
 2026-12-04 – Shapes (S3C): the redraw key is `shapes::step` (filled rows at 16–23 px, percent otherwise), plus tone and charging – a level change that does not move a pixel does not redraw.
+2026-12-04 – сетки заменяют вектор и картинки из PR #22, арт в .txt, источник истины – the pixel grids replace the vector and picture drawing of PR #22; the art lives in `assets/icons/TrayPulse grids PRO.txt` and is the source of truth.
+2026-12-04 – Grids (S3D): `fit(T)` ties go to the larger grid (32 -> 32x1, 48 -> 24x2, 64 -> 32x2) and an odd margin puts the extra pixel right/bottom, as the S3C pictures did.
+2026-12-04 – Grids (S3D): fill uses whole-number arithmetic on level and row count with the script thresholds (< 1/6, < 1/2, < 5/6), no float edge cases in the app.
+2026-12-04 – Grids (S3D): colour mixing rounds half to even like Python's `round`, so derived colours equal the script's.
+2026-12-04 – Grids (S3D): the 3:1 contrast test is removed with `ShapeColors`; contrast is judged by hand in the tray (light yellow on the light panel is on the manual list).
+2026-12-04 – Grids (S3D): `tools/render_grids.py` is reference only, not built and not run in CI; a deviation from it is a bug unless listed here.
+2026-12-04 – Grids (S3D): the timer is Flat at all sizes (user decision after the preview sheets); the five other shapes are Shaded.
+2026-12-04 – Grids (S3D): the 25/50/75 % status rule of the PRO header is used only by the `dump_icons` preview; the app uses the config thresholds, a charging mouse is always green with the real fill level.

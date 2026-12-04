@@ -86,19 +86,20 @@ Size: about 1300 added / 1200 deleted lines. Two MRs recommended: (1) T1–T6 (n
 - **Done**: tray shows grid icons; check command green; Private Bytes and idle CPU measured once on a release build (numbers into decisions).
 - **Depends on**: T6 approved.
 
-### S3D-T8 – SPEC and decisions
+### S3D-T8 – SPEC and decisions – DONE
 - **Files**: `docs/SPEC.md`, `docs/decisions.md`.
 - **What**: FR-2 AC10 rewritten: `grids::render` (pure, std only) draws from `assets/icons/TrayPulse grids PRO.txt`, parsed once at start-up (parser errors listed), grids 16/20/24/32, Shaded (A + B, outline digits 1..5, fill `n h d g`, top filled row `h`) for CPU, RAM, GPU, mouse, charging mouse, Flat (A only) for the timer, row fill and ring quantisation (`< 1/6`, `< 1/2`, `< 5/6`), size table (`fit`, nearest ×k, centred, `< 16` error «Значок меньше 16 пикселей»); AC11: outline colour per status from the PRO tables (no longer a neutral grey), no data = empty grey silhouette with no fill (the always-filled GPU bulb is gone), bolt in the theme colour, timer blue, charging mouse green with the real level, overrides set fill `n` and derive the rest (no new keys), the contrast floor is replaced by the hand check; AC12: sheet names `grids-<s>-<theme>[-x8].png`, rows and columns as T6, leak test for both modes; §9 row «3d. Icon grids | FR-2 AC10–AC13». Decisions: «grids replace the vector and picture drawing of PR #22; the art is a .txt file and the source of truth» plus one line per item of "Decisions taken in this plan".
 - **Tests**: none (docs); check command green.
 - **Depends on**: T7.
 
 ## Check by hand (user; the stage is not closed without confirmation)
-- [ ] Real tray at 100 / 125 / 150 / 175 % (16 / 20 / 24 / 28 px) on the dark and the light panel, with the screen magnifier: crisp, no fringe, statuses readable
-- [ ] Light yellow (`D4A200` fill) is readable on the light panel
+- [ ] Real tray at 100 / 125 / 150 / 175 % (16 / 20 / 24 / 28 px) on the dark and the light panel, looked at through the screen magnifier: crisp, no fringe, statuses readable
 - [ ] Flat timer at 24 and 32 px (150 % and 200 %): ring fills clockwise from 12, colour blue, stopped/paused does not move
+- [ ] Light yellow (`D4A200` fill) is readable on the light panel
 - [ ] Charging mouse shows the bolt, is green and fills to the real level; no data shows the empty grey silhouette
 - [ ] «Фигуры» still switches modes without restart
-- [ ] No growth of GDI objects and Private Bytes over one hour (Task Manager columns), idle CPU < 0.5 %
+- [ ] No growth of GDI objects and Private Bytes over one hour (Task Manager columns)
+- [ ] Idle CPU < 0.5 % and Private Bytes ≤ 10 MB measured on a release build (numbers into decisions)
 
 ## Questions (all RESOLVED by the user, 2026-12-04)
 
