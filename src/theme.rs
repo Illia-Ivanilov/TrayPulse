@@ -41,7 +41,6 @@ pub enum Tone {
 }
 
 /// Rising metric (CPU, RAM, GPU): strictly above `crit` is red, strictly above `warn` yellow.
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3C-T9
 pub fn rising(v: Option<u32>, warn: u32, crit: u32) -> Tone {
     match v {
         None => Tone::None,
@@ -52,7 +51,6 @@ pub fn rising(v: Option<u32>, warn: u32, crit: u32) -> Tone {
 }
 
 /// Falling metric (mouse battery): inclusive thresholds, charging always `Ok`.
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3C-T9
 pub fn falling(v: Option<u32>, warn: u32, low: u32, charging: bool) -> Tone {
     match v {
         None => Tone::None,
@@ -64,13 +62,11 @@ pub fn falling(v: Option<u32>, warn: u32, low: u32, charging: bool) -> Tone {
 }
 
 /// Fill level 0..=100 of a percentage; no value is 0.
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3C-T9
 pub fn percent_level(v: Option<u32>) -> u8 {
     v.map_or(0, |v| v.min(100) as u8)
 }
 
 /// GPU temperature on the `min..max` scale as 0..=100 (`min < max` is guaranteed by the config).
-#[cfg_attr(not(test), allow(dead_code))] // wired in S3C-T9
 pub fn gpu_level(t: Option<u32>, min: u32, max: u32) -> u8 {
     let Some(t) = t else { return 0 };
     let span = u64::from(max.saturating_sub(min).max(1));

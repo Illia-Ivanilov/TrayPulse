@@ -404,10 +404,12 @@ impl State {
         let Some(v) = self.gpu.as_mut().and_then(|g| g.poll(now, log_read_error)) else {
             return;
         };
-        if let Err(e) = self.update_to(
+        let look = self.look_for(Metric::Gpu, v, false);
+        if let Err(e) = self.update_look_to(
             Metric::Gpu,
             render::format_value(v),
             text::gpu_tip(v),
+            look,
             apply,
         ) {
             log::log("ERROR", &e.to_string());
@@ -431,15 +433,13 @@ impl State {
         let awake = st.filter(|s| s.connected);
         let value = awake.map(|s| u32::from(s.percent));
         let charging = awake.is_some_and(|s| s.charging);
+        let look = self.look_for(Metric::Mouse, value, charging);
         let was_visible = self.slots[Metric::Mouse as usize].visible;
         let r = self.update_look_to(
             Metric::Mouse,
             render::format_value(value),
             text::mouse_tip(st),
-            Look {
-                charging,
-                ..Look::default()
-            },
+            look,
             apply,
         );
         if let Err(e) = r {
@@ -448,6 +448,36 @@ impl State {
         }
         self.slots[Metric::Mouse as usize].visible = true;
         !was_visible
+    }
+
+    /// Fill level and tone of a metric's value from the config thresholds; `charging` only
+    /// matters for the mouse. No value: level 0, no tone.
+    pub fn look_for(&self, metric: Metric, value: Option<u32>, charging: bool) -> Look {
+        let c = &self.config;
+        let (level, tone) = match metric {
+            Metric::Cpu => (
+                theme::percent_level(value),
+                theme::rising(value, c.cpu_warn, c.cpu_crit),
+            ),
+            Metric::Ram => (
+                theme::percent_level(value),
+                theme::rising(value, c.ram_warn, c.ram_crit),
+            ),
+            Metric::Gpu => (
+                theme::gpu_level(value, c.gpu_scale_min, c.gpu_scale_max),
+                theme::rising(value, c.gpu_warn, c.gpu_crit),
+            ),
+            Metric::Mouse => (
+                theme::percent_level(value),
+                theme::falling(value, c.mouse_warn, c.mouse_low, charging),
+            ),
+            Metric::Timer => return Look::default(), // ring level: S3C-T10
+        };
+        Look {
+            level,
+            tone,
+            charging: charging && value.is_some(),
+        }
     }
 
     /// Flips the metric's visibility and returns the new value. `None` if refused: the last
@@ -580,7 +610,15 @@ impl State {
     }
 
     fn report(&mut self, hwnd: HWND, metric: Metric, value: Option<u32>, tip: String) {
-        if let Err(e) = self.update(hwnd, metric, render::format_value(value), tip) {
+        let look = self.look_for(metric, value, false);
+        let r = self.update_look_to(
+            metric,
+            render::format_value(value),
+            tip,
+            look,
+            |id, i, t| tray::modify(hwnd, id, i, t),
+        );
+        if let Err(e) = r {
             log::log("ERROR", &e.to_string());
         }
     }
@@ -680,18 +718,6 @@ impl State {
             slot.icon = new;
         }
         Ok(())
-    }
-
-    pub fn update(
-        &mut self,
-        hwnd: HWND,
-        metric: Metric,
-        text: String,
-        tip: String,
-    ) -> Result<(), Error> {
-        self.update_to(metric, text, tip, |id, icon, tip| {
-            tray::modify(hwnd, id, icon, tip)
-        })
     }
 
     /// Explorer restarted: redraw with the current style and add every visible icon again. A
@@ -1690,5 +1716,144 @@ mod tests {
             }
             assert_eq!(count(), before, "size {size}");
         }
+    }
+
+    fn tone_of(state: &State, m: Metric, v: u32) -> theme::Tone {
+        state.look_for(m, Some(v), false).tone
+    }
+
+    #[test]
+    fn fr_2_ac11_default_thresholds_give_levels_and_tones() {
+        use theme::Tone::{Crit, Ok, Warn};
+        let _g = render::gdi_lock();
+        let s = State::new(Config::default()).expect("state");
+        let cpu = [(90, Ok), (91, Warn), (96, Crit)];
+        let ram = [(60, Ok), (61, Warn), (86, Crit)];
+        for (v, t) in cpu {
+            assert_eq!(tone_of(&s, Metric::Cpu, v), t);
+        }
+        for (v, t) in ram {
+            assert_eq!(tone_of(&s, Metric::Ram, v), t);
+        }
+        let hot = s.look_for(Metric::Gpu, Some(95), false);
+        assert_eq!((hot.level, hot.tone), (100, Crit));
+        let cold = s.look_for(Metric::Gpu, Some(25), false);
+        assert_eq!((cold.level, cold.tone), (0, Ok));
+        assert_eq!(s.look_for(Metric::Cpu, Some(42), false).level, 42);
+        for (v, charging, t) in [
+            (41, false, Ok),
+            (40, false, Warn),
+            (20, false, Crit),
+            (20, true, Ok),
+        ] {
+            let l = s.look_for(Metric::Mouse, Some(v), charging);
+            assert_eq!((l.tone, l.charging, l.level), (t, charging, v as u8));
+        }
+    }
+
+    #[test]
+    fn fr_2_ac11_no_value_is_level_0_no_tone() {
+        let _g = render::gdi_lock();
+        let s = State::new(Config::default()).expect("state");
+        for m in [Metric::Cpu, Metric::Ram, Metric::Gpu, Metric::Mouse] {
+            assert_eq!(s.look_for(m, None, false), Look::default());
+        }
+    }
+
+    #[test]
+    fn fr_2_ac11_mouse_asleep_and_lost_are_default_look() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        state.mouse_to(st(40, true, true), |_, _, _| Ok(()));
+        assert_eq!(
+            state.slots[Metric::Mouse as usize].look.tone,
+            theme::Tone::Ok
+        );
+        state.mouse_to(st(15, false, true), |_, _, _| Ok(()));
+        assert_eq!(state.slots[Metric::Mouse as usize].look, Look::default());
+        state.mouse_to(st(15, true, false), |_, _, _| Ok(()));
+        assert_eq!(
+            state.slots[Metric::Mouse as usize].look.tone,
+            theme::Tone::Crit
+        );
+        state.mouse_to(Update::Lost, |_, _, _| Ok(()));
+        assert_eq!(state.slots[Metric::Mouse as usize].look, Look::default());
+    }
+
+    #[test]
+    fn fr_2_ac11_gpu_to_stores_level_and_tone() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        state.set_gpu(Gpu::new(
+            Box::new(FakeGpu([Some(95)].into_iter().collect())),
+            state.config.gpu_interval(),
+            crate::sources::gpu::GPU_RETRY,
+        ));
+        state.gpu_to(Instant::now(), |_, _, _| Ok(()));
+        let look = state.slots[Metric::Gpu as usize].look;
+        assert_eq!((look.level, look.tone), (100, theme::Tone::Crit));
+    }
+
+    #[test]
+    fn fr_2_ac11_custom_config_changes_the_tone() {
+        let _g = render::gdi_lock();
+        let cfg = Config {
+            cpu_warn: 50,
+            ..Config::default()
+        };
+        let s = State::new(cfg).expect("state");
+        assert_eq!(tone_of(&s, Metric::Cpu, 51), theme::Tone::Warn);
+    }
+
+    #[test]
+    fn fr_2_ac11_digits_tone_only_change_does_not_redraw() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(digits()).expect("state");
+        let mut run = |t| {
+            let text = state.slots[Metric::Cpu as usize].text.clone();
+            let before = state.slots[Metric::Cpu as usize].icon.handle();
+            let tip = state.slots[Metric::Cpu as usize].tip.clone();
+            let look = Look {
+                tone: t,
+                ..Look::default()
+            };
+            state
+                .update_look_to(Metric::Cpu, text, tip, look, |_, _, _| {
+                    panic!("apply on a tone-only change")
+                })
+                .expect("update");
+            state.slots[Metric::Cpu as usize].icon.handle() != before
+        };
+        assert!(!run(theme::Tone::Ok));
+        assert!(!run(theme::Tone::Crit));
+    }
+
+    #[test]
+    fn fr_2_ac11_theme_change_recolours_a_warn_slot() {
+        let _g = render::gdi_lock();
+        let mut state = shape_state(16);
+        let warn = Look {
+            level: 75,
+            tone: theme::Tone::Warn,
+            charging: false,
+        };
+        cpu_look(&mut state, warn);
+        let before = icon_pixels(&state.slots[Metric::Cpu as usize].icon, 16);
+        let style = Style {
+            shapes: theme::SHAPES_LIGHT,
+            ..state.style
+        };
+        let mut calls = 0;
+        state
+            .restyle_to(style, |_, _, _| {
+                calls += 1;
+                Ok(())
+            })
+            .expect("restyle");
+        assert_eq!(calls, 3);
+        assert_ne!(
+            icon_pixels(&state.slots[Metric::Cpu as usize].icon, 16),
+            before
+        );
     }
 }

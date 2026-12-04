@@ -6,7 +6,7 @@ Out of scope: letters or digits on silhouettes, animation, hysteresis, a setting
 
 Size: about 1200 changed lines; two MRs if needed: (1) T3–T7 with the preview (no behaviour change in the app), (2) T1, T2, T8–T12.
 
-Status: T1, T2, T3–T8 done (look approved by the user, 24 px uses the vector drawing). Remaining: T9–T12. The former T8 (wiring) is split into T8–T11, the former T9 (docs) is now T12.
+Status: T1, T2, T3–T9 done (look approved by the user, 24 px uses the vector drawing). Remaining: T10–T12. The former T8 (wiring) is split into T8–T11, the former T9 (docs) is now T12.
 
 Rule for every remaining task: from T8 on `Config::default().icon_style` is `Shapes`, so existing `app.rs` tests that check digit pixels or digit redraw counts build their state with a `digits()` config helper (`icon_style: IconStyle::Digits`); new shape tests use the default.
 
@@ -70,7 +70,7 @@ Rule for every remaining task: from T8 on `Config::default().icon_style` is `Sha
 - **Files**: `src/app.rs`.
 - **What**: `fn look_for(&self, metric: Metric, value: Option<u32>, charging: bool) -> Look` from the config: CPU `rising(cpu_warn, cpu_crit)` + `percent_level`, RAM `rising(ram_warn, ram_crit)` + `percent_level`, GPU `rising(gpu_warn, gpu_crit)` + `gpu_level(gpu_scale_min, gpu_scale_max)`, mouse `falling(mouse_warn, mouse_low, charging)` + `percent_level`; `report`, `gpu_to`, `mouse_to` call `update_look_to` with it.
 - **Tests**: with the default config CPU 90 `Ok` / 91 `Warn` / 96 `Crit`, RAM 60 / 61 / 86, GPU 95 °C level 100 `Crit`, 25 °C level 0 `Ok`; mouse 41 `Ok`, 40 `Warn`, 20 `Crit`, 20 charging `Ok` with `charging = true`, asleep and `Lost` → `Look::default()`; `None` (failed read) → level 0, `Tone::None`; a custom config (`cpu_warn = 50`) changes the tone; in digits mode a tone-only change does not redraw (digits keep today's rule); a theme change (`restyle_to` with the other `ShapeColors`) recolours a `Warn` slot.
-- **Done**: icons fill and colour by value; check command green.
+- **Done**: icons fill and colour by value; check command green. **Status: done.**
 - **Depends on**: T8.
 
 ### S3C-T10 – Timer ring level (FR-2 AC11, Q-SH3, FR-5 AC6)
