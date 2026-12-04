@@ -66,14 +66,14 @@ Rule for every remaining task: from T8 on `Config::default().icon_style` is `Sha
 - **Done**: shapes appear in the app with level 0 and neutral fill (real levels come in T9/T10); check command green.
 - **Depends on**: T2.
 
-### S3C-T9 – Real levels and tones for CPU, RAM, GPU, mouse (FR-2 AC11)
+### S3C-T9 – Real levels and tones for CPU, RAM, GPU, mouse (FR-2 AC11) – DONE
 - **Files**: `src/app.rs`.
 - **What**: `fn look_for(&self, metric: Metric, value: Option<u32>, charging: bool) -> Look` from the config: CPU `rising(cpu_warn, cpu_crit)` + `percent_level`, RAM `rising(ram_warn, ram_crit)` + `percent_level`, GPU `rising(gpu_warn, gpu_crit)` + `gpu_level(gpu_scale_min, gpu_scale_max)`, mouse `falling(mouse_warn, mouse_low, charging)` + `percent_level`; `report`, `gpu_to`, `mouse_to` call `update_look_to` with it.
 - **Tests**: with the default config CPU 90 `Ok` / 91 `Warn` / 96 `Crit`, RAM 60 / 61 / 86, GPU 95 °C level 100 `Crit`, 25 °C level 0 `Ok`; mouse 41 `Ok`, 40 `Warn`, 20 `Crit`, 20 charging `Ok` with `charging = true`, asleep and `Lost` → `Look::default()`; `None` (failed read) → level 0, `Tone::None`; a custom config (`cpu_warn = 50`) changes the tone; in digits mode a tone-only change does not redraw (digits keep today's rule); a theme change (`restyle_to` with the other `ShapeColors`) recolours a `Warn` slot.
 - **Done**: icons fill and colour by value; check command green. **Status: done.**
 - **Depends on**: T8.
 
-### S3C-T10 – Timer ring level (FR-2 AC11, Q-SH3, FR-5 AC6)
+### S3C-T10 – Timer ring level (FR-2 AC11, Q-SH3, FR-5 AC6) – DONE
 - **Files**: `src/sources/timer.rs`, `src/app.rs`.
 - **What**: `pub fn ring_level(t: &Timer, now: Instant, ring: Duration) -> u8` (pure): countdown = remaining / total in percent, rounded up (0 only when nothing is left; total 0 → 0); stopwatch = (elapsed mod `ring`) / `ring`, rounded down (grows and wraps). `timer_to` passes `Look { level: ring_level(.., stopwatch_ring_min × 60 s), tone: Tone::Timer, charging: false }`.
 - **Tests**: countdown 100 at start, 50 at half, 1 one second before the end, 0 when finished, 100 after reset; zero-length countdown 0; stopwatch 0 stopped, 50 at 30 min with a 60 min ring, back to 0 at 60 min (wrap), 1 just after 61 min; paused value constant; app, shapes mode: stopped timer not redrawn over 120 s (FR-5 AC6), a running 2 min countdown redraws once per distinct `ring_level` value, tone is `Timer`.
@@ -101,16 +101,8 @@ Rule for every remaining task: from T8 on `Config::default().icon_style` is `Sha
 - [ ] Switching shapes/digits from the menu works without restart and is kept after a restart
 - [ ] No GDI growth after one hour (`GetGuiResources`) in both modes
 
-### Final list for the stage (S3C-T12)
-- [ ] 100, 125, 150, 200, 300 % scaling: shapes are crisp, good-looking at 32 and above
-- [ ] No grey fringes on the shapes at 16 and 20 px
-- [ ] Dark and light theme: icons are told apart without labels
-- [ ] Threshold colours: CPU/RAM/GPU green, yellow, red; mouse inverted; charging green; timer blue
-- [ ] Mode switch from the menu works without restart and survives a restart
-- [ ] No GDI growth after one hour (`GetGuiResources`) in both modes
-
 ## Open questions and risks
-- FR-11 tones for digits (S14-T2/T3: `Tone`, orange/red digits) are not in the code, although PR #21 is merged; only S14-T1 (thresholds) landed. S3C does not add them (digits keep today's colours). When stage 14 continues, it should reuse `theme::Tone`/`rising` from T2 instead of a second enum. Confirm this is expected.
+- FR-11 tones for digits (S14-T2/T3) – answered: S3C does not add them, digits keep today's colours; stage 14 reuses `theme::Tone`/`rising` from T2 instead of a second enum. Recorded in `docs/decisions.md`.
 - No value: the GPU bulb is always filled, so «empty silhouette without a status colour» is done as the outline colour fill (T2 `fill(Tone::None)`). Default taken; say if the bulb should be the track colour instead (needs a `shapes.rs` change).
 - Colour constants exist twice (`theme.rs` and the preview in `examples/dump_icons.rs`); the example cannot include `theme.rs` once it imports `config`. Kept as is; a mismatch only affects the preview sheets.
 - A 16–23 px timer ring redraws on every percent (anti-aliased); for a 25 min countdown that is about one redraw per 15 s – within NFR-2.

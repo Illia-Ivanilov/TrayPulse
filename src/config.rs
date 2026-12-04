@@ -34,13 +34,15 @@ pub struct Config {
     pub gpu_interval_s: u32,
     pub mouse_interval_s: u32,
     pub timer_minutes: Vec<u32>,
-    /// CPU load above this turns the digits orange, above `cpu_crit` red (strictly greater).
+    /// Shapes: CPU load strictly above this is yellow, strictly above `cpu_crit` red.
+    /// Digit colouring (FR-11) comes at a later stage.
     pub cpu_warn: u32,
     pub cpu_crit: u32,
     /// Same for the GPU temperature in °C.
     pub gpu_warn: u32,
     pub gpu_crit: u32,
-    /// Mouse battery below this is red (strictly less).
+    /// Shapes: mouse battery at or below `mouse_warn` is yellow, at or below this red
+    /// (inclusive). Digit colouring (FR-11) comes at a later stage.
     pub mouse_low: u32,
     /// Icon look: silhouettes (default) or digits.
     #[serde(deserialize_with = "icon_style_lenient")]

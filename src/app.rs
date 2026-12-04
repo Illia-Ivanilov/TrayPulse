@@ -1986,7 +1986,11 @@ mod tests {
         cpu_look(&mut state, warn);
         let before = icon_pixels(&state.slots[Metric::Cpu as usize].icon, 16);
         let style = Style {
-            shapes: theme::SHAPES_LIGHT,
+            shapes: if state.style.shapes == theme::SHAPES_LIGHT {
+                theme::SHAPES_DARK
+            } else {
+                theme::SHAPES_LIGHT
+            },
             ..state.style
         };
         let mut calls = 0;

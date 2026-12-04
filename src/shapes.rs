@@ -1,8 +1,9 @@
 //! Shape icons: a metric silhouette that fills bottom-up. Pure and self-contained (only `std`)
 //! because it is also compiled into `examples/dump_icons.rs`.
 //!
-//! Small sizes use text pictures (`#` outline, `o` inside, `.` empty) filled by whole rows;
-//! from 24 px the shape is drawn by code for the exact size. Nothing is ever scaled.
+//! Small sizes use text pictures (`#` outline, `o` inside, `.` empty, `c` accent such as the
+//! RAM contacts) filled by whole rows; from 24 px the shape is drawn by code for the exact
+//! size. The timer ring has no picture and is always drawn by code. Nothing is ever scaled.
 
 /// Smallest icon size that has a picture.
 pub const MIN_SIZE: u32 = 16;
@@ -25,7 +26,7 @@ pub struct Style {
     pub track: u32,
     /// RAM contacts.
     pub accent: u32,
-    /// Mouse on the dock: a bolt over the fill (vector sizes only).
+    /// Mouse on the dock: a bolt over the fill (pixel picture at 16/20, vector from 24).
     pub charging: bool,
 }
 
