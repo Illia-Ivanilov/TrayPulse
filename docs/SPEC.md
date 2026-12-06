@@ -168,14 +168,14 @@ All WinRT lives in one background `std::thread` with `RoInitialize(RO_INIT_MULTI
 
 ### FR-11 Status colours (stage 14, after release 0.1)
 
-Digits keep the theme colour while all is fine and change colour when attention is needed. Thresholds are configuration (§5); the colours are constants in `theme.rs`, in light/dark pairs so they stay readable on both panels. Not in this stage: RAM colouring, the Windows accent colour for the timer (undocumented registry value, contrast risk, no meaning), hysteresis, a settings window.
+Digits keep the theme colour while all is fine and change colour when attention is needed. Since stage 3d digits use the same tone and the same status colours as the shape icons (FR-2 AC11), so both modes show the same status for the same value (user decision 2026-12-06, replaces the separate orange/red constants of the first plan). Not in this stage: the Windows accent colour for the timer (undocumented registry value, contrast risk, no meaning), hysteresis, a settings window.
 
-- AC1: a pure function maps a value to a tone `Normal` / `Warn` / `Crit`: rising metrics (CPU %, GPU °C) are `Warn` above `warn`, `Crit` above `crit` (strictly greater); the mouse battery is `Crit` below `mouse_low` (strictly less) and has no `Warn`. «No value» is always `Normal`. Tested at, one below and one above every threshold, and for `None`.
-- AC2: defaults `cpu_warn` 90, `cpu_crit` 95, `gpu_warn` 80, `gpu_crit` 90, `mouse_low` 20; all in `config.toml` with `#[serde(default)]`, clamped (percentages 1–100, temperatures 30–120 °C, `crit` not below `warn`), and a clamped value is logged like the other settings.
-- AC3: colours per tone for the light and the dark panel, at least 3 : 1 contrast against the assumed panel colour (tested); orange for `Warn`, red for `Crit`.
-- AC4: charging wins: a charging mouse is green at any level. Priority `Charging` > `Crit` > `Warn` > `Normal`.
-- AC5: an icon is redrawn only when its text or its tone changes (counted in a test with a fake `apply`); a theme change recolours every tone; a failed redraw keeps the old icon as today.
-- AC6 (manual): load the CPU past 90 % and past 95 %, heat the GPU past 80 °C / 90 °C (or lower the thresholds in `config.toml`), let the mouse drop below 20 %: digits turn orange / red and return to the theme colour when the value drops; the colours are readable on the light and the dark panel; docking a low mouse turns it green.
+- AC1: the tone comes from `theme::rising` / `theme::falling` with the FR-2 AC11 thresholds: CPU, RAM and GPU are `Warn` above `*_warn`, `Crit` above `*_crit` (strictly greater); the mouse is `Warn` at or below `mouse_warn`, `Crit` at or below `mouse_low` (inclusive). «No value» has no status colour. Tested at, one below and one above every threshold, and for `None`.
+- AC2: defaults `cpu_warn` 90, `cpu_crit` 95, `ram_warn` 60, `ram_crit` 85, `gpu_warn` 80, `gpu_crit` 90, `mouse_warn` 40, `mouse_low` 20; all in `config.toml` with `#[serde(default)]`, clamped (percentages 1–100, temperatures 30–120 °C, `crit` not below `warn`), and a clamped value is logged like the other settings.
+- AC3: the `Warn` and `Crit` digit colours are the status fills `n` of the theme's grid table (`GRID_DARK` / `GRID_LIGHT`: yellow and red), including the `[colors.dark]` / `[colors.light]` overrides of `warn` / `crit`. `Ok`, «no value» and the timer keep the theme colour. There is no automatic contrast test; readability is judged by hand, as for the grids.
+- AC4: charging wins: a charging mouse is green at any level. Priority `Charging` > `Crit` > `Warn` > theme colour.
+- AC5: a digit icon is redrawn only when its text or its digit colour changes (counted in a test with a fake `apply`); a theme change recolours every tone; a failed redraw keeps the old icon as today.
+- AC6 (manual): in digits mode push CPU, RAM, GPU past their thresholds (or lower them in `config.toml`) and let the mouse drop to `mouse_warn` / `mouse_low`: digits turn yellow / red and return to the theme colour when the value drops; the colours are readable on the light and the dark panel and after a theme switch; docking a low mouse turns it green; switching «Фигуры» keeps the same status in both modes.
 
 ## 5. Data model
 
