@@ -233,6 +233,7 @@ impl Style {
     fn digit_color(self, look: Look) -> u32 {
         match look.tone {
             _ if look.charging => self.charge_color,
+            // Fill rows Ok/Warn/Crit, column 0 = the status fill `n`.
             theme::Tone::Crit => self.colors.fill[2][0],
             theme::Tone::Warn => self.colors.fill[1][0],
             theme::Tone::None | theme::Tone::Ok | theme::Tone::Timer => self.color,
@@ -2121,6 +2122,33 @@ mod tests {
         }
         // "40" appears (text change), then Warn and Crit; the repeated tones are no-ops
         assert_eq!(applies, 3);
+    }
+
+    #[test]
+    fn fr_11_ac5_tone_without_colour_change_does_not_redraw() {
+        use theme::Tone;
+        let _g = render::gdi_lock();
+        let mut state = State::new(digits()).expect("state");
+        state
+            .update_look_to(
+                Metric::Cpu,
+                "40".into(),
+                "t".into(),
+                Look::default(),
+                |_, _, _| Ok(()),
+            )
+            .expect("update");
+        for tone in [Tone::Ok, Tone::Timer, Tone::None] {
+            let look = Look {
+                tone,
+                ..Look::default()
+            };
+            state
+                .update_look_to(Metric::Cpu, "40".into(), "t".into(), look, |_, _, _| {
+                    panic!("apply on a tone change without a colour change")
+                })
+                .expect("update");
+        }
     }
 
     #[test]

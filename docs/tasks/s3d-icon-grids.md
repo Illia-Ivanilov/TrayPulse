@@ -99,7 +99,7 @@ Size: about 1300 added / 1200 deleted lines. Two MRs recommended: (1) T1–T6 (n
 - [x] Charging mouse shows the bolt, is green and fills to the real level; no data shows the empty grey silhouette
 - [x] «Фигуры» still switches modes without restart
 - [x] No growth of GDI objects and Private Bytes over one hour (Task Manager columns)
-- [x] Idle CPU < 0.5 % and Private Bytes ≤ 10 MB measured on a release build (numbers into decisions)
+- [x] Idle CPU < 0.5 % and Private Bytes ≤ 10 MB measured on a release build (user check, limits held)
 
 ## Questions (all RESOLVED by the user, 2026-12-04)
 
