@@ -215,11 +215,7 @@ fn draw(
     grids: &grids::Grids,
 ) -> Result<OwnedIcon, Error> {
     match style.icon_style {
-        IconStyle::Digits => Ok(render::icon(
-            text,
-            style.size,
-            style.slot_color(look.charging),
-        )?),
+        IconStyle::Digits => Ok(render::icon(text, style.size, style.digit_color(look))?),
         IconStyle::Shapes => {
             // A negative size becomes 0, which `render` refuses like any size below 16.
             let size = u32::try_from(style.size).unwrap_or(0);
@@ -232,12 +228,15 @@ fn draw(
 }
 
 impl Style {
-    /// Digit colour of a slot.
-    fn slot_color(self, charging: bool) -> u32 {
-        if charging {
-            self.charge_color
-        } else {
-            self.color
+    /// Digit colour of a slot (FR-11): charging green, then the status fill `n` of the shape
+    /// tone; no value, `Ok` and the timer keep the theme colour.
+    fn digit_color(self, look: Look) -> u32 {
+        match look.tone {
+            _ if look.charging => self.charge_color,
+            // Fill rows Ok/Warn/Crit, column 0 = the status fill `n`.
+            theme::Tone::Crit => self.colors.fill[2][0],
+            theme::Tone::Warn => self.colors.fill[1][0],
+            theme::Tone::None | theme::Tone::Ok | theme::Tone::Timer => self.color,
         }
     }
 }
@@ -717,7 +716,7 @@ impl State {
         self.update_look_to(metric, text, tip, Look::default(), apply)
     }
 
-    /// Like `update_to` with a `look`. Digits redraw when the text or `charging` changes; shapes
+    /// Like `update_to` with a `look`. Digits redraw when the text or the digit colour changes; shapes
     /// when `grids::step`, the tone or `charging` changes. The new text and look are stored
     /// either way.
     pub fn update_look_to(
@@ -731,7 +730,9 @@ impl State {
         let style = self.style;
         let slot = &mut self.slots[metric as usize];
         let redraw = match style.icon_style {
-            IconStyle::Digits => slot.text != text || slot.look.charging != look.charging,
+            IconStyle::Digits => {
+                slot.text != text || style.digit_color(slot.look) != style.digit_color(look)
+            }
             IconStyle::Shapes => {
                 let size = u32::try_from(style.size).unwrap_or(0);
                 let grid =
@@ -962,7 +963,15 @@ mod tests {
             let slot = &state.slots[Metric::Cpu as usize];
             assert_eq!(slot.look.charging, charging);
             let style = state.style;
-            let want = render::pixels("40", style.size, style.slot_color(charging)).expect("px");
+            let want = render::pixels(
+                "40",
+                style.size,
+                style.digit_color(Look {
+                    charging,
+                    ..Look::default()
+                }),
+            )
+            .expect("px");
             assert_eq!(icon_pixels(&slot.icon, style.size), want);
             if slot.icon.handle() != before {
                 redraws += 1;
@@ -1176,8 +1185,8 @@ mod tests {
         let style = state.style;
         assert_eq!(style.icon_style, IconStyle::Digits);
         for slot in state.slots.iter().filter(|s| s.visible) {
-            let want =
-                render::pixels(&slot.text, style.size, style.slot_color(false)).expect("pixels");
+            let want = render::pixels(&slot.text, style.size, style.digit_color(slot.look))
+                .expect("pixels");
             assert_eq!(icon_pixels(&slot.icon, style.size), want);
         }
         // Same style again: nothing is applied.
@@ -1954,29 +1963,6 @@ mod tests {
     }
 
     #[test]
-    fn fr_2_ac11_digits_tone_only_change_does_not_redraw() {
-        let _g = render::gdi_lock();
-        let mut state = State::new(digits()).expect("state");
-        let mut run = |t| {
-            let text = state.slots[Metric::Cpu as usize].text.clone();
-            let before = state.slots[Metric::Cpu as usize].icon.handle();
-            let tip = state.slots[Metric::Cpu as usize].tip.clone();
-            let look = Look {
-                tone: t,
-                ..Look::default()
-            };
-            state
-                .update_look_to(Metric::Cpu, text, tip, look, |_, _, _| {
-                    panic!("apply on a tone-only change")
-                })
-                .expect("update");
-            state.slots[Metric::Cpu as usize].icon.handle() != before
-        };
-        assert!(!run(theme::Tone::Ok));
-        assert!(!run(theme::Tone::Crit));
-    }
-
-    #[test]
     fn fr_2_ac11_theme_change_recolours_a_warn_slot() {
         let _g = render::gdi_lock();
         let mut state = shape_state(16);
@@ -2083,5 +2069,127 @@ mod tests {
         let paint = state.style.colors.paint(theme::Tone::Timer, true);
         let want = grids::render(&state.grids, grids::Icon::Timer, 16, 40, &paint).expect("render");
         assert_eq!(px, want);
+    }
+
+    /// Shows `v` on a digits slot with the look `look_for` gives and returns the drawn pixels.
+    fn digits_shown(state: &mut State, m: Metric, v: u32, charging: bool) -> Vec<u32> {
+        let look = state.look_for(m, Some(v), charging);
+        state
+            .update_look_to(m, v.to_string(), "t".into(), look, |_, _, _| Ok(()))
+            .expect("update");
+        icon_pixels(&state.slots[m as usize].icon, state.style.size)
+    }
+
+    #[test]
+    fn fr_11_ac1_digits_take_the_shape_tone_colour() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(digits()).expect("state");
+        let st = state.style;
+        let (ok, warn, crit) = (st.color, st.colors.fill[1][0], st.colors.fill[2][0]);
+        let cases = [
+            (Metric::Cpu, 90, false, ok),
+            (Metric::Cpu, 91, false, warn),
+            (Metric::Cpu, 96, false, crit),
+            (Metric::Ram, 61, false, warn),
+            (Metric::Gpu, 91, false, crit),
+            (Metric::Mouse, 40, false, warn),
+            (Metric::Mouse, 20, false, crit),
+            (Metric::Mouse, 10, true, st.charge_color),
+        ];
+        for (m, v, charging, colour) in cases {
+            let want = render::pixels(&v.to_string(), st.size, colour).expect("px");
+            assert_eq!(digits_shown(&mut state, m, v, charging), want, "{m:?} {v}");
+        }
+    }
+
+    #[test]
+    fn fr_11_ac5_tone_change_redraws_digits_once() {
+        use theme::Tone::{Crit, Warn};
+        let _g = render::gdi_lock();
+        let mut state = State::new(digits()).expect("state");
+        let mut applies = 0;
+        for tone in [theme::Tone::Ok, Warn, Warn, Crit, Crit] {
+            let look = Look {
+                tone,
+                ..Look::default()
+            };
+            state
+                .update_look_to(Metric::Cpu, "40".into(), "t".into(), look, |_, _, _| {
+                    applies += 1;
+                    Ok(())
+                })
+                .expect("update");
+        }
+        // "40" appears (text change), then Warn and Crit; the repeated tones are no-ops
+        assert_eq!(applies, 3);
+    }
+
+    #[test]
+    fn fr_11_ac5_tone_without_colour_change_does_not_redraw() {
+        use theme::Tone;
+        let _g = render::gdi_lock();
+        let mut state = State::new(digits()).expect("state");
+        state
+            .update_look_to(
+                Metric::Cpu,
+                "40".into(),
+                "t".into(),
+                Look::default(),
+                |_, _, _| Ok(()),
+            )
+            .expect("update");
+        for tone in [Tone::Ok, Tone::Timer, Tone::None] {
+            let look = Look {
+                tone,
+                ..Look::default()
+            };
+            state
+                .update_look_to(Metric::Cpu, "40".into(), "t".into(), look, |_, _, _| {
+                    panic!("apply on a tone change without a colour change")
+                })
+                .expect("update");
+        }
+    }
+
+    #[test]
+    fn fr_11_ac5_theme_change_recolours_a_warn_digit() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(digits()).expect("state");
+        digits_shown(&mut state, Metric::Cpu, 91, false);
+        let light = Style {
+            color: theme::text_color(Some(1)),
+            colors: theme::GRID_LIGHT,
+            ..state.style
+        };
+        let dark = Style {
+            color: theme::text_color(Some(0)),
+            colors: theme::GRID_DARK,
+            ..state.style
+        };
+        for style in [light, dark] {
+            state.restyle_to(style, |_, _, _| Ok(())).expect("restyle");
+            let want = render::pixels("91", style.size, style.colors.fill[1][0]).expect("px");
+            let slot = &state.slots[Metric::Cpu as usize];
+            assert_eq!(icon_pixels(&slot.icon, style.size), want);
+        }
+    }
+
+    #[test]
+    fn fr_11_ac3_colour_override_reaches_the_digits() {
+        let warn = 0x12_3456;
+        let mut config = digits();
+        config.colors.dark.warn = Some(warn);
+        config.colors.light.warn = Some(warn);
+        let style = current_style(&config);
+        let look = Look {
+            tone: theme::Tone::Warn,
+            ..Look::default()
+        };
+        assert_eq!(style.digit_color(look), warn);
+        let timer = Look {
+            tone: theme::Tone::Timer,
+            ..Look::default()
+        };
+        assert_eq!(style.digit_color(timer), style.color);
     }
 }

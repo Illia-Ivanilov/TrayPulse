@@ -86,3 +86,6 @@ One line each: date – decision – reason.
 2026-12-04 – Grids (S3D): the redraw key is `full * 3 + frac` for row icons and `level` for the timer – equal key means equal pixels.
 2026-12-04 – Grids (S3D): grids are parsed once in `State::new` and a parse error fails start-up – the file is embedded and covered by a test, so an error cannot reach a user.
 2026-12-04 – Grids (S3D): `dump_icons` includes `theme`/`grids` via `#[path]` and no longer keeps its own palette copy (supersedes the S3C line that says it keeps its own copy).
+2026-12-06 – Grids (S3D): the manual checks of stage 3d passed (user), including Private Bytes ≤ 10 MB and idle CPU < 0.5 % on a release build over one hour; stage 3d is closed.
+2026-12-06 – Status colours (S14): digits take the shape tone and the grid status fills (yellow/red, overrides included) instead of separate orange/red constants; RAM and the mouse warn are coloured too, mouse thresholds are inclusive as for shapes – one status per value in both modes (user decision).
+2026-12-06 – Status colours (S14): digits redraw when the digit colour changes, not on every tone change – `None` → `Ok` and the timer tone keep the theme colour and must not redraw.
