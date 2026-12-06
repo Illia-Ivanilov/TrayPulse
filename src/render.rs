@@ -120,7 +120,6 @@ pub fn scale_nearest(pixels: &[u32], size: usize, factor: usize) -> Vec<u32> {
 }
 
 /// Straight-alpha ARGB to premultiplied: each colour channel `c * a / 255`, rounded; alpha kept.
-#[cfg_attr(not(test), allow(dead_code))] // used by the menu bitmaps in the binary only
 pub fn premultiply(argb: &[u32]) -> Vec<u32> {
     argb.iter()
         .map(|p| {
@@ -132,10 +131,8 @@ pub fn premultiply(argb: &[u32]) -> Vec<u32> {
 }
 
 /// Owned `HBITMAP` (32 bpp DIB section); deleted on drop. A menu does not own its bitmaps.
-#[cfg_attr(not(test), allow(dead_code))] // used by the menu bitmaps in the binary only
 pub struct OwnedBitmap(Gdi);
 
-#[cfg_attr(not(test), allow(dead_code))] // used by the menu bitmaps in the binary only
 impl OwnedBitmap {
     /// Raw handle; still owned by `self`.
     pub fn handle(&self) -> HBITMAP {
@@ -144,7 +141,6 @@ impl OwnedBitmap {
 }
 
 /// Bitmap for a menu item from straight-alpha ARGB (`size`x`size`): premultiplied, top-down.
-#[cfg_attr(not(test), allow(dead_code))] // used by the menu bitmaps in the binary only
 pub fn bitmap_from_pixels(argb: &[u32], size: i32) -> Result<OwnedBitmap> {
     let n = usize::try_from(size).map_err(|_| E_INVALIDARG)?;
     if n == 0 || argb.len() != n * n {
