@@ -1,4 +1,5 @@
-//! Writes the logo files from `assets/brand/logo.txt`: `assets/app.ico`. Run by hand
+//! Writes the logo files from `assets/brand/logo.txt`: `assets/app.ico`, the README logo and the
+//! social preview in `assets/brand/`. Run by hand
 //! (`cargo run --example make_logo`), never by the build; the output is deterministic.
 
 // the example includes the whole module but uses only part of it
@@ -35,6 +36,39 @@ fn png_rgba(px: &[u32], w: u32, h: u32) -> Res<Vec<u8>> {
         .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8])
         .collect();
     enc.write_header()?.write_image_data(&rgba)?;
+    Ok(out)
+}
+
+/// Social preview: the 32 px grid x12 centred on the dark panel, opaque RGB (GitHub crops
+/// transparency badly), no text.
+fn social_preview(mark: &logo::Mark) -> Res<Vec<u8>> {
+    const W: u32 = 1280;
+    const H: u32 = 640;
+    const K: u32 = 12;
+    const BG: u32 = 0x20_20_20;
+    let grid = mark.grids.get(3).ok_or("no 32 px grid")?;
+    let (x0, y0) = ((W - 32 * K) / 2, (H - 32 * K) / 2);
+    let mut rgb = Vec::with_capacity((W * H * 3) as usize);
+    for y in 0..H {
+        for x in 0..W {
+            let (gx, gy) = (x.wrapping_sub(x0) / K, y.wrapping_sub(y0) / K);
+            let p = if gx < 32 && gy < 32 {
+                grid.get((gy * 32 + gx) as usize).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            let a = p >> 24;
+            for shift in [16, 8, 0] {
+                let (s, d) = ((p >> shift) & 0xFF, (BG >> shift) & 0xFF);
+                rgb.push(((s * a + d * (255 - a) + 127) / 255) as u8);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, W, H);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()?.write_image_data(&rgb)?;
     Ok(out)
 }
 
@@ -89,6 +123,15 @@ fn run() -> Res<()> {
     let marks = logo::parse(logo::LOGO)?;
     let mark = marks.first().ok_or("logo.txt has no mark")?;
     fs::write(root.join("assets/app.ico"), ico(mark)?)?;
+    let big = logo::render(mark, 256).ok_or("no 256 px render")?;
+    fs::write(
+        root.join("assets/brand/logo-256.png"),
+        png_rgba(&big, 256, 256)?,
+    )?;
+    fs::write(
+        root.join("assets/brand/social-preview.png"),
+        social_preview(mark)?,
+    )?;
     Ok(())
 }
 
