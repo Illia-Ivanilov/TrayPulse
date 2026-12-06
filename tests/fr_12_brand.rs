@@ -21,3 +21,33 @@ fn fr_12_ac3_logo_png_is_256_square() {
 fn fr_12_ac3_social_preview_is_1280_by_640() {
     assert_eq!(png_size("social-preview.png"), (1280, 640));
 }
+
+#[test]
+fn fr_12_ac3_readme_local_images_exist() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let readme = std::fs::read_to_string(format!("{root}/README.md")).expect("read README");
+    let mut found = 0;
+    for marker in ["](", "src=\""] {
+        let end = if marker == "](" { ')' } else { '"' };
+        for part in readme.split(marker).skip(1) {
+            let path = part.split(end).next().unwrap_or("");
+            if path.starts_with("http") || !path.contains('.') || path.contains(' ') {
+                continue; // links to web pages and plain text in parentheses
+            }
+            if [".png", ".jpg", ".jpeg", ".gif", ".svg"]
+                .iter()
+                .any(|e| path.ends_with(e))
+            {
+                found += 1;
+                assert!(
+                    std::path::Path::new(&format!("{root}/{path}")).exists(),
+                    "README image missing: {path}"
+                );
+            }
+        }
+    }
+    assert!(
+        found >= 2,
+        "expected the logo and the banner, found {found}"
+    );
+}
