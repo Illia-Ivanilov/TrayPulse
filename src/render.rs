@@ -348,6 +348,8 @@ mod tests {
         assert_eq!(n, size_of::<DIBSECTION>() as i32);
         let b = ds.dsBm;
         assert_eq!((b.bmBitsPixel, b.bmWidth, b.bmHeight), (32, 16, 16));
+        // GetObject reports biHeight positive even for a top-down DIB, so the sign cannot be read
+        // back; the pixel comparison below pins the row order in memory instead.
         // SAFETY: the DIB section owns `16 * 16` u32 pixels at `bmBits`.
         let got = unsafe { std::slice::from_raw_parts(b.bmBits.cast::<u32>(), 256) };
         assert_eq!(got, premultiply(&src));

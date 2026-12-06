@@ -149,15 +149,7 @@ unsafe extern "system" fn wnd_proc(
             let Some((icons, minutes, style, art)) = STATE.with_borrow_mut(|s| {
                 s.as_mut().map(|s| {
                     let art = s.menu_icons();
-                    let art = [
-                        MenuArt::Cpu,
-                        MenuArt::Ram,
-                        MenuArt::Gpu,
-                        MenuArt::Mouse,
-                        MenuArt::Timer,
-                        MenuArt::Logo,
-                    ]
-                    .map(|a| art.handle(a));
+                    let art = MenuArt::ALL.map(|a| art.handle(a));
                     (
                         s.config.icons,
                         s.config.timer_minutes.clone(),

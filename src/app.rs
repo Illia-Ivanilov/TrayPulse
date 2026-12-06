@@ -125,6 +125,17 @@ pub enum MenuArt {
     Logo,
 }
 
+impl MenuArt {
+    pub const ALL: [MenuArt; 6] = [
+        MenuArt::Cpu,
+        MenuArt::Ram,
+        MenuArt::Gpu,
+        MenuArt::Mouse,
+        MenuArt::Timer,
+        MenuArt::Logo,
+    ];
+}
+
 /// Menu bitmaps for one size and colour table (FR-13 AC3); a menu does not own them, so they
 /// stay here until the key changes and are freed on drop.
 pub struct MenuIcons {
@@ -1489,15 +1500,6 @@ mod tests {
         assert_eq!(count(&with), count(&without));
     }
 
-    const ARTS: [MenuArt; 6] = [
-        MenuArt::Cpu,
-        MenuArt::Ram,
-        MenuArt::Gpu,
-        MenuArt::Mouse,
-        MenuArt::Timer,
-        MenuArt::Logo,
-    ];
-
     /// `(width, height)` of a bitmap, `None` when the handle is not a live GDI object.
     fn bitmap_size(h: HBITMAP) -> Option<(i32, i32)> {
         use windows::Win32::Graphics::Gdi::{BITMAP, GetObjectW};
@@ -1520,7 +1522,7 @@ mod tests {
         for size in [16, 24, 32] {
             state.style.size = size;
             let icons = state.menu_icons();
-            for a in ARTS {
+            for a in MenuArt::ALL {
                 let h = icons.handle(a).expect("bitmap");
                 assert_eq!(bitmap_size(h), Some((size, size)), "{a:?} at {size}");
             }
@@ -1532,10 +1534,10 @@ mod tests {
         let _g = render::gdi_lock();
         let mut state = State::new(Config::default()).expect("state");
         state.style.size = 16;
-        let first = ARTS.map(|a| state.menu_icons().handle(a));
-        assert_eq!(first, ARTS.map(|a| state.menu_icons().handle(a)));
+        let first = MenuArt::ALL.map(|a| state.menu_icons().handle(a));
+        assert_eq!(first, MenuArt::ALL.map(|a| state.menu_icons().handle(a)));
         state.style.size = 24;
-        let second = ARTS.map(|a| state.menu_icons().handle(a));
+        let second = MenuArt::ALL.map(|a| state.menu_icons().handle(a));
         for (old, new) in first.into_iter().zip(second) {
             let (old, new) = (old.expect("old"), new.expect("new"));
             assert_ne!(old, new);
@@ -1563,7 +1565,7 @@ mod tests {
         let mut state = State::new(Config::default()).expect("state");
         state.style.size = 8;
         let icons = state.menu_icons();
-        assert!(ARTS.iter().all(|&a| icons.handle(a).is_none()));
+        assert!(MenuArt::ALL.iter().all(|&a| icons.handle(a).is_none()));
         let with = menu(Icons::default(), &[3], false, IconStyle::Shapes, |a| {
             icons.handle(a)
         });
