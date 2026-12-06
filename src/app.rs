@@ -7,7 +7,7 @@ use crate::sources::gpu::Gpu;
 use crate::sources::mouse::{self, Update};
 use crate::sources::timer::{self, Mode, Timer};
 use crate::sources::{cpu, mem};
-use crate::tray::{self, WM_TRAY};
+use crate::tray::{self, Mark, MenuEntry, WM_TRAY};
 use crate::{grids, log, text, theme};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -106,49 +106,57 @@ impl MenuCommand {
     }
 }
 
-/// Menu entries `(command id, text, checked)`; id 0 is a separator.
+/// Menu entries in display order.
 pub fn menu_items(
     visible: [bool; 5],
     minutes: &[u32],
     autostart: bool,
     shapes: bool,
-) -> Vec<(u16, String, bool)> {
-    let mut items = vec![(
-        MenuCommand::Stopwatch.id(),
-        text::MENU_STOPWATCH.into(),
-        false,
+) -> Vec<MenuEntry> {
+    let item = |c: MenuCommand, text: &str, mark: Mark| MenuEntry::Item {
+        id: c.id(),
+        text: text.into(),
+        mark,
+        bitmap: None,
+    };
+    let mut items = vec![item(
+        MenuCommand::Stopwatch,
+        text::MENU_STOPWATCH,
+        Mark::None,
     )];
     for (i, m) in minutes.iter().enumerate() {
-        items.push((
-            MenuCommand::Countdown(i as u8).id(),
-            text::timer_item(*m),
-            false,
+        items.push(item(
+            MenuCommand::Countdown(i as u8),
+            &text::timer_item(*m),
+            Mark::None,
         ));
     }
-    items.push((MenuCommand::Reset.id(), text::MENU_RESET.into(), false));
-    items.push((0, String::new(), false));
-    items.push((
-        MenuCommand::Toggle(Metric::Cpu).id(),
-        text::MENU_CPU.into(),
-        visible[Metric::Cpu as usize],
-    ));
-    items.push((
-        MenuCommand::Toggle(Metric::Ram).id(),
-        text::MENU_RAM.into(),
-        visible[Metric::Ram as usize],
-    ));
-    items.push((
-        MenuCommand::ToggleShapes.id(),
-        text::MENU_SHAPES.into(),
-        shapes,
-    ));
-    items.push((
-        MenuCommand::ToggleAutostart.id(),
-        text::MENU_AUTOSTART.into(),
-        autostart,
-    ));
-    items.push((0, String::new(), false));
-    items.push((MenuCommand::Exit.id(), text::MENU_EXIT.into(), false));
+    items.extend([
+        item(MenuCommand::Reset, text::MENU_RESET, Mark::None),
+        MenuEntry::Separator,
+        item(
+            MenuCommand::Toggle(Metric::Cpu),
+            text::MENU_CPU,
+            Mark::Check(visible[Metric::Cpu as usize]),
+        ),
+        item(
+            MenuCommand::Toggle(Metric::Ram),
+            text::MENU_RAM,
+            Mark::Check(visible[Metric::Ram as usize]),
+        ),
+        item(
+            MenuCommand::ToggleShapes,
+            text::MENU_SHAPES,
+            Mark::Check(shapes),
+        ),
+        item(
+            MenuCommand::ToggleAutostart,
+            text::MENU_AUTOSTART,
+            Mark::Check(autostart),
+        ),
+        MenuEntry::Separator,
+        item(MenuCommand::Exit, text::MENU_EXIT, Mark::None),
+    ]);
     items
 }
 
@@ -1212,30 +1220,39 @@ mod tests {
         assert_eq!(MenuCommand::from_id(0), None);
     }
 
+    /// `(id, text, mark)` of the top-level entries; a separator is `(0, "", None)`.
+    fn shape(items: &[MenuEntry]) -> Vec<(u16, String, Mark)> {
+        items
+            .iter()
+            .map(|e| match e {
+                MenuEntry::Item { id, text, mark, .. } => (*id, text.clone(), *mark),
+                _ => (0, String::new(), Mark::None),
+            })
+            .collect()
+    }
+
     #[test]
     fn fr_5_ac4_menu_items_order() {
         let minutes = digits().timer_minutes;
         let items = menu_items([true, false, true, true, true], &minutes, true, false);
-        let shape: Vec<(u16, &str, bool)> =
-            items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
-        let mut expected = vec![(4, "Секундомер", false)];
-        let texts: Vec<String> = minutes.iter().map(|m| format!("Таймер {m} мин")).collect();
-        for (i, t) in texts.iter().enumerate() {
-            expected.push((100 + i as u16, t.as_str(), false));
+        let n = Mark::None;
+        let mut expected = vec![(4, "Секундомер".to_string(), n)];
+        for (i, m) in minutes.iter().enumerate() {
+            expected.push((100 + i as u16, format!("Таймер {m} мин"), n));
         }
         expected.extend([
-            (5, "Сброс", false),
-            (0, "", false),
-            (2, "CPU", true),
-            (3, "RAM", false),
-            (7, "Фигуры", false),
-            (6, "Автозапуск", true),
-            (0, "", false),
-            (1, "Выход", false),
+            (5, "Сброс".to_string(), n),
+            (0, String::new(), n),
+            (2, "CPU".to_string(), Mark::Check(true)),
+            (3, "RAM".to_string(), Mark::Check(false)),
+            (7, "Фигуры".to_string(), Mark::Check(false)),
+            (6, "Автозапуск".to_string(), Mark::Check(true)),
+            (0, String::new(), n),
+            (1, "Выход".to_string(), n),
         ]);
-        assert_eq!(shape, expected);
-        let on = menu_items([true; 5], &minutes, true, true);
-        assert!(on.contains(&(7, "Фигуры".to_string(), true)));
+        assert_eq!(shape(&items), expected);
+        let on = shape(&menu_items([true; 5], &minutes, true, true));
+        assert!(on.contains(&(7, "Фигуры".to_string(), Mark::Check(true))));
     }
 
     #[test]
@@ -1291,7 +1308,7 @@ mod tests {
 
     #[test]
     fn fr_8_ac1_custom_timer_list_in_menu() {
-        let items = menu_items([true; 5], &[3, 90], false, true);
+        let items = shape(&menu_items([true; 5], &[3, 90], false, true));
         let timers: Vec<_> = items
             .iter()
             .filter(|(i, _, _)| (100..110).contains(i))

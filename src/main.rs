@@ -159,8 +159,7 @@ unsafe extern "system" fn wnd_proc(
                 return LRESULT(0);
             };
             let items = app::menu_items(vis, &minutes, autostart::menu_checked(), shapes);
-            let items: Vec<_> = items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
-            match tray::OwnedMenu::new(&items) {
+            match tray::OwnedMenu::build(&items) {
                 Ok(menu) => tray::show_menu(hwnd, &menu, x, y),
                 Err(e) => log::log("ERROR", &e.to_string()),
             }

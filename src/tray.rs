@@ -4,42 +4,121 @@ use crate::error::Error;
 use crate::render::OwnedIcon;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::HBITMAP;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
     NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_CHECKED, MF_SEPARATOR, MF_STRING,
-    PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
-    WM_NULL,
+    CreatePopupMenu, DestroyMenu, HMENU, InsertMenuItemW, MENUITEMINFOW, MFS_CHECKED,
+    MFS_UNCHECKED, MFT_RADIOCHECK, MFT_SEPARATOR, MFT_STRING, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID,
+    MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
 };
-use windows::core::PCWSTR;
+use windows::core::PWSTR;
 
 /// Callback message of all tray icons (FR-1.2).
 pub const WM_TRAY: u32 = WM_APP + 1;
 
-/// Owned popup menu; destroyed on drop.
+/// Marker in front of a menu item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    None,
+    /// Check mark when `true`.
+    Check(bool),
+    /// Radio bullet when `true`; every radio item carries the radio type so the group stays valid.
+    #[allow(dead_code)] // used by the grouped menu (S16-T4)
+    Radio(bool),
+}
+
+/// Pure description of a menu; `OwnedMenu::build` turns it into Win32 menus.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MenuEntry {
+    Item {
+        id: u16,
+        text: String,
+        mark: Mark,
+        /// Not owned by the menu: the caller keeps it alive while the menu is shown and frees it.
+        bitmap: Option<HBITMAP>,
+    },
+    Separator,
+    #[allow(dead_code)] // used by the grouped menu (S16-T4)
+    Submenu {
+        text: String,
+        bitmap: Option<HBITMAP>,
+        items: Vec<MenuEntry>,
+    },
+}
+
+/// Owned popup menu; destroyed on drop (submenus with it).
 pub struct OwnedMenu(HMENU);
 
 impl OwnedMenu {
-    /// Popup menu with one text item per `(command id, text, checked)`; id 0 is a separator.
-    pub fn new(items: &[(u16, &str, bool)]) -> Result<OwnedMenu, Error> {
-        // SAFETY: creates a fresh menu; owned by the wrapper from here on.
+    /// Popup menu for `entries`, inserted in order.
+    pub fn build(entries: &[MenuEntry]) -> Result<OwnedMenu, Error> {
+        // SAFETY: creates a fresh menu; owned by the wrapper from here on, so an early return
+        // destroys it together with the submenus already inserted.
         let menu = OwnedMenu(unsafe { CreatePopupMenu()? });
-        for (id, text, checked) in items {
-            if *id == 0 {
-                // SAFETY: valid menu; a separator ignores id and text.
-                unsafe { AppendMenuW(menu.0, MF_SEPARATOR, 0, PCWSTR::null())? };
-                continue;
-            }
-            let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-            // SAFETY: valid menu; `wide` is NUL-terminated and the menu copies it.
-            let flags = if *checked {
-                MF_STRING | MF_CHECKED
-            } else {
-                MF_STRING
+        for entry in entries {
+            let mut info = MENUITEMINFOW {
+                cbSize: size_of::<MENUITEMINFOW>() as u32,
+                ..Default::default()
             };
-            unsafe { AppendMenuW(menu.0, flags, *id as usize, PCWSTR(wide.as_ptr()))? };
+            let mut wide: Vec<u16> = Vec::new();
+            let mut submenu = None;
+            let bitmap = match entry {
+                MenuEntry::Separator => {
+                    info.fMask = MIIM_FTYPE;
+                    info.fType = MFT_SEPARATOR;
+                    None
+                }
+                MenuEntry::Item {
+                    id,
+                    text,
+                    mark,
+                    bitmap,
+                } => {
+                    info.fMask = MIIM_ID | MIIM_STRING | MIIM_FTYPE | MIIM_STATE;
+                    info.fType = match mark {
+                        Mark::Radio(_) => MFT_STRING | MFT_RADIOCHECK,
+                        _ => MFT_STRING,
+                    };
+                    info.fState = match mark {
+                        Mark::Check(true) | Mark::Radio(true) => MFS_CHECKED,
+                        _ => MFS_UNCHECKED,
+                    };
+                    info.wID = u32::from(*id);
+                    wide = text.encode_utf16().chain(Some(0)).collect();
+                    *bitmap
+                }
+                MenuEntry::Submenu {
+                    text,
+                    bitmap,
+                    items,
+                } => {
+                    info.fMask = MIIM_STRING | MIIM_FTYPE | MIIM_SUBMENU;
+                    info.fType = MFT_STRING;
+                    let sub = OwnedMenu::build(items)?;
+                    info.hSubMenu = sub.0;
+                    submenu = Some(sub);
+                    wide = text.encode_utf16().chain(Some(0)).collect();
+                    *bitmap
+                }
+            };
+            if let Some(b) = bitmap {
+                info.fMask |= MIIM_BITMAP;
+                info.hbmpItem = b;
+            }
+            if !wide.is_empty() {
+                info.dwTypeData = PWSTR(wide.as_mut_ptr());
+            }
+            // SAFETY: valid menu; `info` has the right cbSize and `wide` is NUL-terminated and
+            // outlives the call (the menu copies it).
+            unsafe { InsertMenuItemW(menu.0, u32::MAX, true, &info)? };
+            // The parent owns the submenu only after a successful insert.
+            if let Some(sub) = submenu {
+                std::mem::forget(sub);
+            }
         }
         Ok(menu)
     }
@@ -147,17 +226,132 @@ pub fn delete(hwnd: HWND, id: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetMenuItemCount, GetMenuItemInfoW, GetMenuState, IsMenu, MF_BYCOMMAND, MF_CHECKED,
+    };
+
+    fn item(id: u16, text: &str, mark: Mark) -> MenuEntry {
+        MenuEntry::Item {
+            id,
+            text: text.into(),
+            mark,
+            bitmap: None,
+        }
+    }
+
+    /// What `GetMenuItemInfoW` reports for the item at `pos`: (type, state, id, submenu, bitmap).
+    fn read(menu: HMENU, pos: u32) -> MENUITEMINFOW {
+        let mut info = MENUITEMINFOW {
+            cbSize: size_of::<MENUITEMINFOW>() as u32,
+            fMask: MIIM_ID | MIIM_FTYPE | MIIM_STATE | MIIM_SUBMENU | MIIM_BITMAP,
+            ..Default::default()
+        };
+        // SAFETY: valid menu; `info` has the right cbSize and no string is requested.
+        unsafe { GetMenuItemInfoW(menu, pos, true, &mut info).expect("item info") };
+        info
+    }
+
+    fn is_menu(h: HMENU) -> bool {
+        // SAFETY: IsMenu validates any handle value.
+        unsafe { IsMenu(h) }.as_bool()
+    }
 
     #[test]
     fn fr_1_3_owned_menu_destroyed_on_drop() {
-        use windows::Win32::UI::WindowsAndMessaging::IsMenu;
-        let menu = OwnedMenu::new(&[(1, "x", false)]).expect("menu");
+        let menu = OwnedMenu::build(&[
+            item(1, "x", Mark::None),
+            MenuEntry::Submenu {
+                text: "s".into(),
+                bitmap: None,
+                items: vec![item(2, "y", Mark::None)],
+            },
+        ])
+        .expect("menu");
         let raw = menu.0;
-        // SAFETY: IsMenu validates any handle value.
-        assert!(unsafe { IsMenu(raw) }.as_bool());
+        let sub = read(raw, 1).hSubMenu;
+        assert!(is_menu(raw) && is_menu(sub));
         drop(menu);
-        // SAFETY: IsMenu validates any handle value.
-        assert!(!unsafe { IsMenu(raw) }.as_bool());
+        assert!(!is_menu(raw));
+        // Destroying the root destroys the submenu too.
+        assert!(!is_menu(sub));
+    }
+
+    #[test]
+    fn fr_13_ac1_tree_reads_back() {
+        let menu = OwnedMenu::build(&[
+            item(1, "a", Mark::Check(true)),
+            item(2, "b", Mark::Check(false)),
+            MenuEntry::Separator,
+            item(3, "r1", Mark::Radio(false)),
+            item(4, "r2", Mark::Radio(true)),
+            MenuEntry::Submenu {
+                text: "sub".into(),
+                bitmap: None,
+                items: vec![item(5, "c", Mark::None), item(6, "d", Mark::None)],
+            },
+        ])
+        .expect("menu");
+        // SAFETY: valid menu handle; only reads.
+        assert_eq!(unsafe { GetMenuItemCount(Some(menu.0)) }, 6);
+        let i: Vec<_> = (0..6).map(|p| read(menu.0, p)).collect();
+        let checked = |n: usize| i[n].fState.0 & MFS_CHECKED.0 != 0;
+        let radio = |n: usize| i[n].fType.0 & MFT_RADIOCHECK.0 != 0;
+        assert_eq!((i[0].wID, i[1].wID, i[3].wID, i[4].wID), (1, 2, 3, 4));
+        assert!(checked(0) && !checked(1) && !radio(0) && !radio(1));
+        assert_ne!(i[2].fType.0 & MFT_SEPARATOR.0, 0);
+        assert!(radio(3) && radio(4) && !checked(3) && checked(4));
+        assert!(i[0].hSubMenu.is_invalid() && !i[5].hSubMenu.is_invalid());
+        let sub = i[5].hSubMenu;
+        // SAFETY: valid submenu handle; only reads.
+        assert_eq!(unsafe { GetMenuItemCount(Some(sub)) }, 2);
+        assert_eq!((read(sub, 0).wID, read(sub, 1).wID), (5, 6));
+    }
+
+    #[test]
+    fn fr_13_ac3_menu_does_not_own_bitmaps() {
+        use windows::Win32::Graphics::Gdi::{
+            BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS,
+            DeleteObject, GetObjectW, HGDIOBJ,
+        };
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: 16,
+                biHeight: -16,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        // SAFETY: valid header; `bits` receives the pixel pointer owned by the bitmap.
+        let bmp = unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) }
+            .expect("dib");
+        let menu = OwnedMenu::build(&[MenuEntry::Item {
+            id: 1,
+            text: "x".into(),
+            mark: Mark::None,
+            bitmap: Some(bmp),
+        }])
+        .expect("menu");
+        assert_eq!(read(menu.0, 0).hbmpItem, bmp);
+        drop(menu);
+        let mut out = BITMAP::default();
+        // SAFETY: `bmp` is still alive; `out` is a BITMAP-sized buffer.
+        let n = unsafe {
+            GetObjectW(
+                HGDIOBJ(bmp.0),
+                size_of::<BITMAP>() as i32,
+                Some(std::ptr::from_mut(&mut out).cast()),
+            )
+        };
+        assert!(n > 0 && out.bmWidth == 16);
+        // SAFETY: owned by the test, deleted once.
+        unsafe {
+            let _ = DeleteObject(HGDIOBJ(bmp.0));
+        }
     }
 
     #[test]
@@ -171,15 +365,11 @@ mod tests {
 
     #[test]
     fn fr_5_menu_separator() {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetMenuItemCount, GetMenuState, MF_BYPOSITION,
-        };
-        let menu = OwnedMenu::new(&[(1, "x", false), (0, "", false)]).expect("menu");
-        // SAFETY: valid menu handle; both calls only read.
-        unsafe {
-            assert_eq!(GetMenuItemCount(Some(menu.0)), 2);
-            assert_ne!(GetMenuState(menu.0, 1, MF_BYPOSITION) & MF_SEPARATOR.0, 0);
-        }
+        let menu =
+            OwnedMenu::build(&[item(1, "x", Mark::None), MenuEntry::Separator]).expect("menu");
+        // SAFETY: valid menu handle; only reads.
+        assert_eq!(unsafe { GetMenuItemCount(Some(menu.0)) }, 2);
+        assert_ne!(read(menu.0, 1).fType.0 & MFT_SEPARATOR.0, 0);
     }
 
     #[test]
@@ -197,8 +387,11 @@ mod tests {
 
     #[test]
     fn fr_4_menu_item_checked() {
-        use windows::Win32::UI::WindowsAndMessaging::{GetMenuState, MF_BYCOMMAND};
-        let menu = OwnedMenu::new(&[(1, "x", true), (2, "y", false)]).expect("menu");
+        let menu = OwnedMenu::build(&[
+            item(1, "x", Mark::Check(true)),
+            item(2, "y", Mark::Check(false)),
+        ])
+        .expect("menu");
         // SAFETY: valid menu handle; GetMenuState only reads.
         let state = |id| unsafe { GetMenuState(menu.0, id, MF_BYCOMMAND) };
         assert_ne!(state(1) & MF_CHECKED.0, 0);
