@@ -46,7 +46,15 @@ fn social_preview(mark: &logo::Mark) -> Res<Vec<u8>> {
     const H: u32 = 640;
     const K: u32 = 12;
     const BG: u32 = 0x20_20_20;
-    let grid = mark.grids.get(3).ok_or("no 32 px grid")?;
+    let grid = mark
+        .grids
+        .get(
+            grids::SIZES
+                .iter()
+                .position(|&s| s == 32)
+                .ok_or("no 32 in SIZES")?,
+        )
+        .ok_or("no 32 px grid")?;
     let (x0, y0) = ((W - 32 * K) / 2, (H - 32 * K) / 2);
     let mut rgb = Vec::with_capacity((W * H * 3) as usize);
     for y in 0..H {

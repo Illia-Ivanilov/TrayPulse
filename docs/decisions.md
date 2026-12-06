@@ -94,3 +94,4 @@ One line each: date – decision – reason.
 2026-12-06 – Logo (S15): the social preview is the 32 px grid x12 on the panel `202020`, opaque, no text (the pixel font has digits only).
 2026-12-06 – Logo (S15): README shows the logo and `docs/banner.jpg` (an illustration of the five shape icons, not a screenshot); a real tray screenshot stays an optional manual follow-up.
 2026-12-06 – Cleanup (S15): `tools/render_grids.py` is kept (reference cited by the grid tests); resolved items of `docs/questions.md` are dropped because their outcomes are in SPEC, this file and the task files (shapes: `icon_style`, `[colors.*]`, thresholds; «–» when a value does not fit; size choice `set x k`; no timer accent, no hysteresis).
+2026-12-06 – Menu (S16): the item is «О программе» without an ellipsis (Windows guideline: «…» means more input is needed; About only shows information).

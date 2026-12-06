@@ -185,20 +185,20 @@ Digits keep the theme colour while all is fine and change colour when attention 
 
 The placeholder «TP» icon is replaced by a real logo in the pixel style of the tray icons, so the exe, installer, notifications, README and the GitHub page look like one product.
 
-- AC1: 2–3 logo candidates are drawn as pixel grids (same format idea as `assets/icons/TrayPulse grids PRO.txt`) and rendered as preview sheets at 16, 20, 24, 32, 48, 64 and 256 px on the dark and the light panel; the user picks one. Nothing else in this stage starts before the choice.
+- AC1: one or more logo candidates, or variants of a concept supplied by the user, are drawn as pixel grids (same format idea as `assets/icons/TrayPulse grids PRO.txt`) and rendered as preview sheets at 16, 20, 24, 32, 48, 64 and 256 px on the dark and the light panel; the user picks one. Nothing else in this stage starts before the choice.
 - AC2: `assets/app.ico` is regenerated from the chosen logo with the sizes 16, 20, 24, 32, 48, 64, 256 (256 as PNG inside the ICO), 32-bit with alpha; a reproducible generator (example or tool) is committed; `tests/fr_9_ico.rs` checks every size is present.
-- AC3: the same logo as PNG for the README header and the GitHub social preview (1280×640) lives in `assets/brand/`; README gets the logo and a real `docs/screenshot.png` (made by the user), the broken image TODO is gone.
+- AC3: the same logo as PNG for the README header and the GitHub social preview (1280×640) lives in `assets/brand/`; README gets the logo and an illustration of the tray icons (`docs/banner.jpg`); a real screenshot is optional; the broken image TODO is gone.
 - AC4: cleanup: no tracked file is unused (checked by grep for each asset and tool), stale docs are removed or updated, `.gitignore` covers local research files and Python caches; the result is listed in the MR.
-- AC5 (manual): the new icon looks right in Explorer (all view sizes), the notification and «Параметры – Приложения», on both themes.
+- AC5 (manual): the new icon looks right in Explorer (all view sizes), and the notification, on both themes (the «Параметры – Приложения» entry is checked in FR-14 AC6).
 
 ### FR-13 Context menu (stage 16, after release 0.1)
 
 The standard Win32 popup menu stays (`TrackPopupMenu`); no owner-draw, no own window. It follows the Windows menu guidelines: grouped submenus, radio items for mutually exclusive choices, sentence case, an ellipsis for an item that opens a window.
 
-- AC1: structure (texts in `text.rs`): «Значки ▸» CPU, RAM, GPU, Мышь, Таймер (check items); «Вид ▸» «Фигуры», «Цифры» (radio items, `MFT_RADIOCHECK`, replace the «Фигуры» checkbox); «Таймер ▸» the countdown items, «Секундомер», «Сброс»; separator; «Автозапуск» (check); «О программе…»; «Выход». Tested: the built menu has this structure, ids and check/radio states.
+- AC1: structure (texts in `text.rs`): «Значки ▸» CPU, RAM, GPU, Мышь, Таймер (check items); «Вид ▸» «Фигуры», «Цифры» (radio items, `MFT_RADIOCHECK`, replace the «Фигуры» checkbox); «Таймер ▸» the countdown items, «Секундомер», «Сброс»; separator; «Автозапуск» (check); «О программе»; «Выход». Tested: the built menu has this structure, ids and check/radio states.
 - AC2: config `[icons]` gets `gpu`, `mouse`, `timer` (default `true`, `#[serde(default)]`); a hidden GPU or mouse icon is not shown even when data arrives; the last visible icon cannot be hidden (as today). Tested with fakes.
 - AC3: menu icons: each top-level item and each «Значки» item has a 16 px (scaled for DPI: the size from `GetSystemMetricsForDpi(SM_CXSMICON)`) 32-bit premultiplied-alpha bitmap drawn from the pixel grids or the logo, set with `MENUITEMINFOW.hbmpItem`; bitmaps are created once per DPI/theme and freed on exit or change (GDI leak test). A failed bitmap leaves the item without an icon, never without the item.
-- AC4: «О программе…» shows a standard message box (`MessageBoxW`, owner = the hidden window) with the name, the version from `CARGO_PKG_VERSION` and the repository URL as text; no network, no browser launch.
+- AC4: «О программе» shows a standard message box (`MessageBoxW`, owner = the hidden window) with the name, the version from `CARGO_PKG_VERSION` and the repository URL as text; no network, no browser launch.
 - AC5 (manual): menu at 100/150/200 %, light and dark panel: icons crisp and readable, radio dot on the active mode, keyboard navigation works, every item does what it says.
 
 ### FR-14 Installer (stage 17, after release 0.1)
@@ -210,11 +210,11 @@ Inno Setup script `installer/traypulse.iss`, built in CI. Per-user install, no a
 - AC3: uninstall stops a running TrayPulse first (closes it via its window message or asks the user), removes the exe, the shortcut and the `Run` value; `%APPDATA%\traypulse` (config) and the log stay unless the user ticks «Удалить настройки».
 - AC4: an upgrade over an older version keeps the config and closes the running app before copying.
 - AC5: `release.yml` builds the installer after `cargo build --release` and attaches `TrayPulse-Setup-<version>.exe` next to the portable `traypulse.exe`; the version comes from `Cargo.toml`.
-- AC6 (manual): install, run, upgrade, uninstall on Windows 11 without admin rights (Windows Sandbox); the SmartScreen warning is expected and described in README.
+- AC6 (manual): install, run, upgrade, uninstall on Windows 11 without admin rights (Windows Sandbox); the logo shows in the «Параметры – Приложения» entry; the SmartScreen warning is expected and described in README.
 
 ### FR-15 Release 0.2 (stage 18)
 
-- AC1: version 0.2.0 in `Cargo.toml`, CHANGELOG entry, README updated (logo, screenshot, installer, new menu, status colours).
+- AC1: version 0.2.0 in `Cargo.toml`, CHANGELOG entry, README updated (logo, banner/screenshot, installer, new menu, status colours).
 - AC2 (manual): all manual checks of stages 15–17 ticked; the release exe and installer from CI run in Windows Sandbox; then the user merges `develop` into `main` and tags `v0.2.0`.
 
 ## 5. Data model
@@ -223,7 +223,7 @@ No database. Two local files and one registry value:
 
 | Item | Location | Content |
 | --- | --- | --- |
-| Config | `%APPDATA%\traypulse\config.toml` | Visible icons (`[icons]` cpu, ram, gpu, mouse, timer), timer durations, polling tunables, status-colour thresholds, shape icons (`icon_style`, `ram_warn`/`ram_crit`, `mouse_warn`, `gpu_scale_min`/`gpu_scale_max`, `stopwatch_ring_min`, `[colors.dark]`/`[colors.light]`) |
+| Config | `%APPDATA%\traypulse\config.toml` | Visible icons (`[icons]` cpu, ram; gpu, mouse, timer from stage 16), timer durations, polling tunables, status-colour thresholds, shape icons (`icon_style`, `ram_warn`/`ram_crit`, `mouse_warn`, `gpu_scale_min`/`gpu_scale_max`, `stopwatch_ring_min`, `[colors.dark]`/`[colors.light]`) |
 | Log | `%LOCALAPPDATA%\traypulse\traypulse.log` | Errors, source init failures, ignored values, panics |
 | Autostart | `HKCU\...\Run\traypulse` | Quoted exe path |
 

@@ -224,7 +224,15 @@ mod tests {
         assert_eq!(line_of("X = #000000/1\n"), 1);
         assert_eq!(line_of(". = #000000\n"), 1); // reserved
         assert_eq!(line_of("XY = #000000\n"), 1);
-        // unknown cell char Z on the first row (line 3 after two palette lines)
+        assert_eq!(
+            line_of(
+                "X = #000000
+X = #111111
+"
+            ),
+            2
+        ); // palette char redefined
+        // unknown cell char Z on the first row (line 4: two palette lines plus the header)
         assert_eq!(line_of(&format!("{PALETTE}{}", block("A", 16, "XZ"))), 4);
         // row too long / too short
         assert_eq!(
@@ -242,7 +250,7 @@ mod tests {
         );
         // too many rows: at the 17th row
         let extra = format!("{}{}\n", block("A", 16, "X"), ".".repeat(16));
-        assert_eq!(line_of(&format!("{PALETTE}{extra}")), 3 + 17 + 1 - 1);
+        assert_eq!(line_of(&format!("{PALETTE}{extra}")), 20); // header 3 + 17 rows - 1 + 1: the 17th row
         // size not in SIZES, non-square
         assert_eq!(line_of(&format!("{PALETTE}=== A 17x17\n")), 3);
         assert_eq!(line_of(&format!("{PALETTE}=== A 16x20\n")), 3);
