@@ -57,8 +57,8 @@ const COUNTDOWN_BASE: u16 = 100;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
     Exit,
-    ToggleCpu,
-    ToggleRam,
+    /// Shows or hides one icon (menu check item).
+    Toggle(Metric),
     ToggleAutostart,
     ToggleShapes,
     Stopwatch,
@@ -68,11 +68,14 @@ pub enum MenuCommand {
 }
 
 impl MenuCommand {
-    const FIXED: [MenuCommand; 7] = [
+    const FIXED: [MenuCommand; 10] = [
         MenuCommand::ToggleShapes,
         MenuCommand::Exit,
-        MenuCommand::ToggleCpu,
-        MenuCommand::ToggleRam,
+        MenuCommand::Toggle(Metric::Cpu),
+        MenuCommand::Toggle(Metric::Ram),
+        MenuCommand::Toggle(Metric::Gpu),
+        MenuCommand::Toggle(Metric::Mouse),
+        MenuCommand::Toggle(Metric::Timer),
         MenuCommand::Stopwatch,
         MenuCommand::Reset,
         MenuCommand::ToggleAutostart,
@@ -81,8 +84,11 @@ impl MenuCommand {
     pub const fn id(self) -> u16 {
         match self {
             MenuCommand::Exit => 1,
-            MenuCommand::ToggleCpu => 2,
-            MenuCommand::ToggleRam => 3,
+            MenuCommand::Toggle(Metric::Cpu) => 2,
+            MenuCommand::Toggle(Metric::Ram) => 3,
+            MenuCommand::Toggle(Metric::Gpu) => 9,
+            MenuCommand::Toggle(Metric::Mouse) => 10,
+            MenuCommand::Toggle(Metric::Timer) => 11,
             MenuCommand::Stopwatch => 4,
             MenuCommand::Reset => 5,
             MenuCommand::ToggleAutostart => 6,
@@ -122,12 +128,12 @@ pub fn menu_items(
     items.push((MenuCommand::Reset.id(), text::MENU_RESET.into(), false));
     items.push((0, String::new(), false));
     items.push((
-        MenuCommand::ToggleCpu.id(),
+        MenuCommand::Toggle(Metric::Cpu).id(),
         text::MENU_CPU.into(),
         visible[Metric::Cpu as usize],
     ));
     items.push((
-        MenuCommand::ToggleRam.id(),
+        MenuCommand::Toggle(Metric::Ram).id(),
         text::MENU_RAM.into(),
         visible[Metric::Ram as usize],
     ));
@@ -292,6 +298,15 @@ fn note<T>(failed: &mut bool, r: Result<T, Error>, mut log_error: impl FnMut(&Er
     }
 }
 
+/// What the tray must do after `State::toggle`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Add,
+    Delete,
+    /// Only the config changed: the source is not available, so no icon is shown or removed.
+    Quiet,
+}
+
 /// Which tray icon a value belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Metric {
@@ -342,6 +357,8 @@ pub struct State {
     /// Last read of each source failed; logged only on the ok-to-error transition.
     cpu_failed: bool,
     mem_failed: bool,
+    /// A non-`Absent` mouse update arrived: the dongle exists, so the mouse icon can be shown.
+    mouse_seen: bool,
     pub config: Config,
     /// Where `save_config` writes; `None` when `APPDATA` is unset.
     pub config_path: Option<PathBuf>,
@@ -373,11 +390,14 @@ impl State {
                     visible: icons.ram,
                     ..slot(Metric::Ram, shown, text::ram_tip(None, 0, 0))?
                 },
-                slot(
-                    Metric::Timer,
-                    render::format_value(Some(0)),
-                    text::timer_tip(true, false, "0:00"),
-                )?,
+                Slot {
+                    visible: icons.timer,
+                    ..slot(
+                        Metric::Timer,
+                        render::format_value(Some(0)),
+                        text::timer_tip(true, false, "0:00"),
+                    )?
+                },
                 Slot {
                     visible: false,
                     ..slot(Metric::Gpu, render::format_value(None), text::gpu_tip(None))?
@@ -398,15 +418,16 @@ impl State {
             gpu: None,
             cpu_failed: false,
             mem_failed: false,
+            mouse_seen: false,
             config,
             config_path: None,
         })
     }
 
-    /// Enables the GPU source and makes its icon visible.
+    /// Enables the GPU source; its icon is shown unless the user hid it.
     pub fn set_gpu(&mut self, gpu: Gpu) {
         self.gpu = Some(gpu);
-        self.slots[Metric::Gpu as usize].visible = true;
+        self.slots[Metric::Gpu as usize].visible = self.config.icons.gpu;
     }
 
     /// Polls the GPU (paced by `Gpu`) and shows the value; no-op without a GPU source.
@@ -448,6 +469,7 @@ impl State {
         let value = awake.map(|s| u32::from(s.percent));
         let charging = awake.is_some_and(|s| s.charging);
         let look = self.look_for(Metric::Mouse, value, charging);
+        self.mouse_seen = true;
         let was_visible = self.slots[Metric::Mouse as usize].visible;
         let r = self.update_look_to(
             Metric::Mouse,
@@ -458,6 +480,9 @@ impl State {
         );
         if let Err(e) = r {
             log::log("ERROR", &e.to_string());
+            return false;
+        }
+        if !self.config.icons.mouse {
             return false;
         }
         self.slots[Metric::Mouse as usize].visible = true;
@@ -504,27 +529,63 @@ impl State {
         }
     }
 
-    /// Flips the metric's visibility and returns the new value. `None` if refused: the last
-    /// visible icon stays (Q1), otherwise there would be no menu left to exit from.
-    pub fn toggle(&mut self, metric: Metric) -> Option<bool> {
-        let shown = self.slots.iter().filter(|s| s.visible).count();
-        let slot = &mut self.slots[metric as usize];
-        if slot.visible && shown == 1 {
-            return None;
+    /// Whether the metric's source can currently supply a value.
+    fn available(&self, metric: Metric) -> bool {
+        match metric {
+            Metric::Gpu => self.gpu.is_some(),
+            Metric::Mouse => self.mouse_seen,
+            Metric::Cpu | Metric::Ram | Metric::Timer => true,
         }
-        let show = !slot.visible;
-        self.set_visible(metric, show);
-        Some(show)
     }
 
-    /// Sets the slot's visibility and mirrors it into the config (CPU and RAM only).
+    /// Flips the user's wish for the metric's icon (`config.icons`) and says what the tray must
+    /// do. `None` if refused: the last shown icon stays (Q1), otherwise there would be no menu
+    /// left to exit from.
+    pub fn toggle(&mut self, metric: Metric) -> Option<Change> {
+        let shown = self.slots.iter().filter(|s| s.visible).count();
+        let visible = self.slots[metric as usize].visible;
+        if visible && shown == 1 {
+            return None;
+        }
+        let want = !self.wanted(metric);
+        self.set_wanted(metric, want);
+        if want && self.available(metric) && !visible {
+            self.slots[metric as usize].visible = true;
+            Some(Change::Add)
+        } else if !want && visible {
+            self.slots[metric as usize].visible = false;
+            Some(Change::Delete)
+        } else {
+            Some(Change::Quiet)
+        }
+    }
+
+    fn wanted(&self, metric: Metric) -> bool {
+        let i = &self.config.icons;
+        match metric {
+            Metric::Cpu => i.cpu,
+            Metric::Ram => i.ram,
+            Metric::Timer => i.timer,
+            Metric::Gpu => i.gpu,
+            Metric::Mouse => i.mouse,
+        }
+    }
+
+    fn set_wanted(&mut self, metric: Metric, on: bool) {
+        let i = &mut self.config.icons;
+        match metric {
+            Metric::Cpu => i.cpu = on,
+            Metric::Ram => i.ram = on,
+            Metric::Timer => i.timer = on,
+            Metric::Gpu => i.gpu = on,
+            Metric::Mouse => i.mouse = on,
+        }
+    }
+
+    /// Sets the slot's visibility and mirrors it into the config.
     pub fn set_visible(&mut self, metric: Metric, visible: bool) {
         self.slots[metric as usize].visible = visible;
-        match metric {
-            Metric::Cpu => self.config.icons.cpu = visible,
-            Metric::Ram => self.config.icons.ram = visible,
-            _ => {}
-        }
+        self.set_wanted(metric, visible);
     }
 
     /// Saves the config to `config_path`; an error is logged, never shown.
@@ -582,13 +643,26 @@ impl State {
         if finished
             && let Err(e) = tray::notify(
                 hwnd,
-                Metric::Timer.id(),
+                self.notify_id(),
                 text::NOTIFY_TITLE,
                 &self.finished_body(),
             )
         {
             log::log("ERROR", &e.to_string());
         }
+    }
+
+    /// Icon that carries the countdown notification: the timer's, or the first shown one when the
+    /// timer icon is hidden (Q-M4).
+    pub fn notify_id(&self) -> u32 {
+        let timer = &self.slots[Metric::Timer as usize];
+        if timer.visible {
+            return timer.id;
+        }
+        self.slots
+            .iter()
+            .find(|s| s.visible)
+            .map_or(timer.id, |s| s.id)
     }
 
     /// Delay for the one-shot end timer, see `timer::end_delay_ms`.
@@ -1108,8 +1182,11 @@ mod tests {
     fn fr_5_ac4_menu_commands_round_trip() {
         let mut all = vec![
             MenuCommand::Exit,
-            MenuCommand::ToggleCpu,
-            MenuCommand::ToggleRam,
+            MenuCommand::Toggle(Metric::Cpu),
+            MenuCommand::Toggle(Metric::Ram),
+            MenuCommand::Toggle(Metric::Gpu),
+            MenuCommand::Toggle(Metric::Mouse),
+            MenuCommand::Toggle(Metric::Timer),
             MenuCommand::Stopwatch,
             MenuCommand::Reset,
             MenuCommand::ToggleAutostart,
@@ -1326,11 +1403,11 @@ mod tests {
     fn fr_4_toggle_visibility() {
         let _g = render::gdi_lock();
         let mut state = State::new(digits()).expect("state");
-        assert_eq!(state.toggle(Metric::Cpu), Some(false));
-        assert_eq!(state.toggle(Metric::Ram), Some(false));
+        assert_eq!(state.toggle(Metric::Cpu), Some(Change::Delete));
+        assert_eq!(state.toggle(Metric::Ram), Some(Change::Delete));
         assert!(state.slots[Metric::Timer as usize].visible);
-        assert_eq!(state.toggle(Metric::Cpu), Some(true));
-        assert_eq!(state.toggle(Metric::Ram), Some(true));
+        assert_eq!(state.toggle(Metric::Cpu), Some(Change::Add));
+        assert_eq!(state.toggle(Metric::Ram), Some(Change::Add));
     }
 
     fn temp_cfg(name: &str) -> PathBuf {
@@ -1363,9 +1440,9 @@ mod tests {
     fn fr_8_ac3_toggle_updates_config() {
         let _g = render::gdi_lock();
         let mut state = State::new(digits()).expect("state");
-        assert_eq!(state.toggle(Metric::Ram), Some(false));
+        assert_eq!(state.toggle(Metric::Ram), Some(Change::Delete));
         assert!(!state.config.icons.ram);
-        assert_eq!(state.toggle(Metric::Ram), Some(true));
+        assert_eq!(state.toggle(Metric::Ram), Some(Change::Add));
         assert!(state.config.icons.ram);
     }
 
@@ -1392,7 +1469,7 @@ mod tests {
         let path = config::path_in(&dir);
         let mut state = State::new(digits()).expect("state");
         state.config_path = Some(path.clone());
-        assert_eq!(state.toggle(Metric::Cpu), Some(false));
+        assert_eq!(state.toggle(Metric::Cpu), Some(Change::Delete));
         state.save_config();
         let c = config::load(&path, |_, _| panic!("no log"));
         assert!(!c.icons.cpu && c.icons.ram);
@@ -1403,7 +1480,7 @@ mod tests {
     fn fr_4_hidden_slot_updates_without_apply() {
         let _g = render::gdi_lock();
         let mut state = State::new(digits()).expect("state");
-        assert_eq!(state.toggle(Metric::Cpu), Some(false));
+        assert_eq!(state.toggle(Metric::Cpu), Some(Change::Delete));
         state
             .update_to(Metric::Cpu, "42".into(), "tip".into(), |_, _, _| {
                 panic!("apply on a hidden slot")
@@ -2191,5 +2268,91 @@ mod tests {
             ..Look::default()
         };
         assert_eq!(style.digit_color(timer), style.color);
+    }
+
+    #[test]
+    fn fr_13_ac2_hidden_gpu_stays_hidden() {
+        let _g = render::gdi_lock();
+        let mut config = digits();
+        config.icons.gpu = false;
+        let mut state = State::new(config).expect("state");
+        state.set_gpu(Gpu::new(
+            Box::new(FakeGpu([Some(50)].into_iter().collect())),
+            state.config.gpu_interval(),
+            crate::sources::gpu::GPU_RETRY,
+        ));
+        assert!(!state.slots[Metric::Gpu as usize].visible);
+        state.gpu_to(Instant::now(), |_, _, _| panic!("apply"));
+        let slot = &state.slots[Metric::Gpu as usize];
+        assert!(!slot.visible);
+        assert_eq!(slot.text, "50");
+    }
+
+    #[test]
+    fn fr_13_ac2_hidden_mouse_stays_hidden_until_toggled() {
+        let _g = render::gdi_lock();
+        let mut config = digits();
+        config.icons.mouse = false;
+        let mut state = State::new(config).expect("state");
+        assert!(!state.mouse_to(st(40, true, false), |_, _, _| panic!("apply")));
+        assert!(!state.mouse_to(Update::Lost, |_, _, _| panic!("apply")));
+        assert!(!state.slots[Metric::Mouse as usize].visible);
+        assert_eq!(state.toggle(Metric::Mouse), Some(Change::Add));
+        assert!(state.slots[Metric::Mouse as usize].visible);
+        assert!(state.config.icons.mouse);
+    }
+
+    #[test]
+    fn fr_13_ac2_toggle_without_source_is_quiet() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(digits()).expect("state");
+        assert_eq!(state.toggle(Metric::Gpu), Some(Change::Quiet));
+        assert!(!state.config.icons.gpu);
+        assert_eq!(state.toggle(Metric::Gpu), Some(Change::Quiet));
+        assert!(state.config.icons.gpu && !state.slots[Metric::Gpu as usize].visible);
+        assert_eq!(state.toggle(Metric::Mouse), Some(Change::Quiet));
+        assert!(!state.config.icons.mouse);
+    }
+
+    #[test]
+    fn fr_13_ac2_timer_can_be_hidden_and_shown() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(digits()).expect("state");
+        assert_eq!(state.toggle(Metric::Timer), Some(Change::Delete));
+        assert!(!state.config.icons.timer && !state.slots[Metric::Timer as usize].visible);
+        assert_eq!(state.toggle(Metric::Timer), Some(Change::Add));
+        assert!(state.config.icons.timer && state.slots[Metric::Timer as usize].visible);
+    }
+
+    #[test]
+    fn fr_13_ac2_last_shown_slot_is_refused_even_the_mouse() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(digits()).expect("state");
+        state.mouse_to(st(40, true, false), |_, _, _| Ok(()));
+        for m in [Metric::Cpu, Metric::Ram, Metric::Timer] {
+            assert_eq!(state.toggle(m), Some(Change::Delete));
+        }
+        let before = state.config.clone();
+        assert_eq!(state.toggle(Metric::Mouse), None);
+        assert_eq!(state.config, before);
+    }
+
+    #[test]
+    fn fr_13_ac2_config_without_timer_starts_hidden() {
+        let _g = render::gdi_lock();
+        let mut config = digits();
+        config.icons.timer = false;
+        let state = State::new(config).expect("state");
+        assert!(!state.slots[Metric::Timer as usize].visible);
+        assert!(state.slots[Metric::Cpu as usize].visible);
+    }
+
+    #[test]
+    fn fr_13_ac2_end_notification_uses_first_shown_icon() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(digits()).expect("state");
+        assert_eq!(state.notify_id(), Metric::Timer.id());
+        state.toggle(Metric::Timer);
+        assert_eq!(state.notify_id(), Metric::Cpu.id());
     }
 }

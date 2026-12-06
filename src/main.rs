@@ -16,7 +16,7 @@ mod text;
 mod theme;
 mod tray;
 
-use app::{Event, MenuCommand, Metric, State};
+use app::{Change, Event, MenuCommand, Metric, State};
 use error::Error;
 use sources::gpu;
 use sources::mouse::{self, MouseThread, Update};
@@ -166,24 +166,23 @@ unsafe extern "system" fn wnd_proc(
             }
             return LRESULT(0);
         }
-        Some(Event::Command(c @ (MenuCommand::ToggleCpu | MenuCommand::ToggleRam))) => {
-            let metric = if c == MenuCommand::ToggleCpu {
-                Metric::Cpu
-            } else {
-                Metric::Ram
-            };
+        Some(Event::Command(MenuCommand::Toggle(metric))) => {
             with_state(|s| {
-                let Some(show) = s.toggle(metric) else { return };
-                if show {
-                    let slot = &s.slots[metric as usize];
-                    if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
-                        log::log("ERROR", &e.to_string());
-                        // Stay hidden, so the remaining icons cannot be hidden into an empty tray.
-                        s.set_visible(metric, false);
-                        return;
+                let Some(change) = s.toggle(metric) else {
+                    return;
+                };
+                match change {
+                    Change::Add => {
+                        let slot = &s.slots[metric as usize];
+                        if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
+                            log::log("ERROR", &e.to_string());
+                            // Stay hidden, so the remaining icons cannot be hidden into an empty tray.
+                            s.set_visible(metric, false);
+                            return;
+                        }
                     }
-                } else {
-                    tray::delete(hwnd, s.slots[metric as usize].id);
+                    Change::Delete => tray::delete(hwnd, s.slots[metric as usize].id),
+                    Change::Quiet => {}
                 }
                 s.save_config();
             });
