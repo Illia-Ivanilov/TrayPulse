@@ -7,6 +7,9 @@
 use crate::error::Error;
 use crate::grids::{self, SIZES};
 
+/// The shipped art file.
+pub const LOGO: &str = include_str!("../assets/brand/logo.txt");
+
 /// One logo candidate: straight-alpha ARGB per size of `SIZES` (same order).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mark {
@@ -50,7 +53,9 @@ fn palette_line(line: &str, no: usize, palette: &mut Vec<(char, u32)>) -> Result
         return Err(err(no, "palette character '.' is reserved"));
     }
     let argb = color(value.trim()).ok_or(err(no, "bad colour"))?;
-    palette.retain(|&(k, _)| k != c);
+    if palette.iter().any(|&(k, _)| k == c) {
+        return Err(err(no, "palette character redefined"));
+    }
     palette.push((c, argb));
     Ok(())
 }
@@ -246,6 +251,17 @@ mod tests {
         assert_eq!(line_of(&format!("{PALETTE}{dup}")), 3 + 17);
         // missing size: at the mark's first header
         assert_eq!(line_of(&format!("{PALETTE}{}", block("A", 16, "X"))), 3);
+    }
+
+    #[test]
+    fn fr_12_ac1_shipped_logo_parses() {
+        let marks = parse(LOGO).expect("shipped logo parses");
+        assert!((1..=2).contains(&marks.len()));
+        for m in &marks {
+            for (g, &n) in m.grids.iter().zip(&SIZES) {
+                assert_eq!(g.len(), (n * n) as usize);
+            }
+        }
     }
 
     #[test]

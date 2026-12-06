@@ -28,6 +28,11 @@ mod theme;
 #[path = "../src/grids.rs"]
 mod grids;
 
+// the example includes the whole module but uses only part of it
+#[allow(dead_code)]
+#[path = "../src/logo.rs"]
+mod logo;
+
 use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::Path;
@@ -181,6 +186,7 @@ fn label_glyph(c: char) -> [&'static str; 5] {
         'F' => ["###", "#..", "##.", "#..", "#.."],
         'L' => ["#..", "#..", "#..", "#..", "###"],
         'T' => ["###", ".#.", ".#.", ".#.", ".#."],
+        'B' => ["##.", "#.#", "##.", "#.#", "##."],
         'O' => ["###", "#.#", "#.#", "#.#", "###"],
         _ => ["###", ".#.", ".#.", ".#.", "###"],
     }
@@ -358,10 +364,76 @@ fn grids_sheets(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Logo sheet: one row per mark (labelled A, B, ...), one column per size in `ts`, at 1x.
+fn logo_sheet(
+    marks: &[logo::Mark],
+    ts: &[u32],
+    bg: u32,
+) -> Result<(Vec<u32>, usize, usize), Box<dyn std::error::Error>> {
+    const PAD: usize = 4;
+    const LABEL_W: usize = 14;
+    let row_h = ts.iter().map(|&t| t as usize).max().unwrap_or(0);
+    let w = LABEL_W + ts.iter().map(|&t| t as usize + PAD).sum::<usize>() + PAD;
+    let h = marks.len() * (row_h + PAD) + PAD;
+    let mut img = vec![bg; w * h];
+    for (ri, mark) in marks.iter().enumerate() {
+        let top = PAD + ri * (row_h + PAD);
+        let label = mark.name.chars().take(1).collect::<String>();
+        draw_label(
+            &mut img,
+            w,
+            1,
+            top + row_h.saturating_sub(5) / 2,
+            &label,
+            0x808080,
+        );
+        let mut left = LABEL_W + PAD;
+        for &t in ts {
+            let n = t as usize;
+            let px = logo::render(mark, t).ok_or("no logo grid for this size")?;
+            let tile = render::on_background(&px, bg);
+            let y0 = top + (row_h - n) / 2;
+            for y in 0..n {
+                let at = (y0 + y) * w + left;
+                img[at..at + n].copy_from_slice(&tile[y * n..(y + 1) * n]);
+            }
+            left += n + PAD;
+        }
+    }
+    Ok((img, w, h))
+}
+
+/// Writes `logo-<theme>.png` (all sizes, 1x) and `logo-small-<theme>-x8.png` (16..32, x8).
+fn logo_sheets(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let marks = logo::parse(logo::LOGO)?;
+    let mut files = Vec::new();
+    for (theme, bg) in [("dark", 0x202020), ("light", 0xF0F0F0)] {
+        let (img, w, h) = logo_sheet(&marks, &[16, 20, 24, 32, 48, 64, 256], bg)?;
+        write_png_wh(&dir.join(format!("logo-{theme}.png")), &img, w, h)?;
+        let (img, w, h) = logo_sheet(&marks, &[16, 20, 24, 32], bg)?;
+        let big = scale_wh(&img, w, h, SCALE);
+        write_png_wh(
+            &dir.join(format!("logo-small-{theme}-x{SCALE}.png")),
+            &big,
+            w * SCALE,
+            h * SCALE,
+        )?;
+        files.push(format!("logo-{theme}.png"));
+        files.push(format!("logo-small-{theme}-x{SCALE}.png"));
+    }
+    for f in files {
+        if fs::metadata(dir.join(&f))?.len() == 0 {
+            return Err(format!("{f} is empty").into());
+        }
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/target/icons"));
     fs::create_dir_all(dir)?;
     grids_sheets(dir)?;
+    logo_sheets(dir)?;
     font_compare(dir)?;
     font_sheets(dir)?;
     for (text, name) in [
