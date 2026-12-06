@@ -27,7 +27,6 @@ pub enum Mark {
     /// Check mark when `true`.
     Check(bool),
     /// Radio bullet when `true`; every radio item carries the radio type so the group stays valid.
-    #[allow(dead_code)] // used by the grouped menu (S16-T4)
     Radio(bool),
 }
 
@@ -42,7 +41,6 @@ pub enum MenuEntry {
         bitmap: Option<HBITMAP>,
     },
     Separator,
-    #[allow(dead_code)] // used by the grouped menu (S16-T4)
     Submenu {
         text: String,
         bitmap: Option<HBITMAP>,
@@ -54,6 +52,11 @@ pub enum MenuEntry {
 pub struct OwnedMenu(HMENU);
 
 impl OwnedMenu {
+    #[cfg(test)]
+    pub fn handle(&self) -> HMENU {
+        self.0
+    }
+
     /// Popup menu for `entries`, inserted in order.
     pub fn build(entries: &[MenuEntry]) -> Result<OwnedMenu, Error> {
         // SAFETY: creates a fresh menu; owned by the wrapper from here on, so an early return

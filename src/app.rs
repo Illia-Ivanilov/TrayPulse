@@ -1,6 +1,6 @@
 //! Application state and message classification (pure, testable without a window).
 
-use crate::config::{self, Config, IconStyle};
+use crate::config::{self, Config, IconStyle, Icons};
 use crate::error::Error;
 use crate::render::{self, OwnedIcon};
 use crate::sources::gpu::Gpu;
@@ -12,6 +12,7 @@ use crate::{grids, log, text, theme};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::HBITMAP;
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -60,7 +61,10 @@ pub enum MenuCommand {
     /// Shows or hides one icon (menu check item).
     Toggle(Metric),
     ToggleAutostart,
-    ToggleShapes,
+    /// Radio items of «Вид».
+    Shapes,
+    Digits,
+    About,
     Stopwatch,
     Reset,
     /// Index into `config.timer_minutes`.
@@ -68,8 +72,10 @@ pub enum MenuCommand {
 }
 
 impl MenuCommand {
-    const FIXED: [MenuCommand; 10] = [
-        MenuCommand::ToggleShapes,
+    const FIXED: [MenuCommand; 12] = [
+        MenuCommand::Shapes,
+        MenuCommand::Digits,
+        MenuCommand::About,
         MenuCommand::Exit,
         MenuCommand::Toggle(Metric::Cpu),
         MenuCommand::Toggle(Metric::Ram),
@@ -92,7 +98,9 @@ impl MenuCommand {
             MenuCommand::Stopwatch => 4,
             MenuCommand::Reset => 5,
             MenuCommand::ToggleAutostart => 6,
-            MenuCommand::ToggleShapes => 7,
+            MenuCommand::Shapes => 7,
+            MenuCommand::Digits => 8,
+            MenuCommand::About => 12,
             MenuCommand::Countdown(i) => COUNTDOWN_BASE + i as u16,
         }
     }
@@ -106,58 +114,97 @@ impl MenuCommand {
     }
 }
 
-/// Menu entries in display order.
-pub fn menu_items(
-    visible: [bool; 5],
+/// Which menu picture an entry asks for (FR-13 AC3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuArt {
+    Cpu,
+    Ram,
+    Gpu,
+    Mouse,
+    Timer,
+    Logo,
+}
+
+/// The grouped context menu of FR-13 AC1. `icons` is what the user wants shown (check state),
+/// `art` gives a bitmap per entry; `None` leaves the entry without a picture, never without text.
+pub fn menu(
+    icons: Icons,
     minutes: &[u32],
     autostart: bool,
-    shapes: bool,
+    style: IconStyle,
+    art: impl Fn(MenuArt) -> Option<HBITMAP>,
 ) -> Vec<MenuEntry> {
-    let item = |c: MenuCommand, text: &str, mark: Mark| MenuEntry::Item {
+    let item = |c: MenuCommand, text: &str, mark: Mark, a: Option<MenuArt>| MenuEntry::Item {
         id: c.id(),
         text: text.into(),
         mark,
-        bitmap: None,
+        bitmap: a.and_then(&art),
     };
-    let mut items = vec![item(
+    let check = |m: Metric, text: &str, on: bool, a: MenuArt| {
+        item(MenuCommand::Toggle(m), text, Mark::Check(on), Some(a))
+    };
+    let mut timer = Vec::new();
+    for (i, m) in minutes.iter().enumerate() {
+        let c = MenuCommand::Countdown(i as u8);
+        timer.push(item(c, &text::timer_item(*m), Mark::None, None));
+    }
+    timer.push(item(
         MenuCommand::Stopwatch,
         text::MENU_STOPWATCH,
         Mark::None,
-    )];
-    for (i, m) in minutes.iter().enumerate() {
-        items.push(item(
-            MenuCommand::Countdown(i as u8),
-            &text::timer_item(*m),
-            Mark::None,
-        ));
-    }
-    items.extend([
-        item(MenuCommand::Reset, text::MENU_RESET, Mark::None),
+        None,
+    ));
+    timer.push(item(MenuCommand::Reset, text::MENU_RESET, Mark::None, None));
+    vec![
+        MenuEntry::Submenu {
+            text: text::MENU_ICONS.into(),
+            bitmap: art(MenuArt::Cpu),
+            items: vec![
+                check(Metric::Cpu, text::MENU_CPU, icons.cpu, MenuArt::Cpu),
+                check(Metric::Ram, text::MENU_RAM, icons.ram, MenuArt::Ram),
+                check(Metric::Gpu, text::MENU_GPU, icons.gpu, MenuArt::Gpu),
+                check(Metric::Mouse, text::MENU_MOUSE, icons.mouse, MenuArt::Mouse),
+                check(Metric::Timer, text::MENU_TIMER, icons.timer, MenuArt::Timer),
+            ],
+        },
+        MenuEntry::Submenu {
+            text: text::MENU_VIEW.into(),
+            bitmap: None,
+            items: vec![
+                item(
+                    MenuCommand::Shapes,
+                    text::MENU_SHAPES,
+                    Mark::Radio(style == IconStyle::Shapes),
+                    None,
+                ),
+                item(
+                    MenuCommand::Digits,
+                    text::MENU_DIGITS,
+                    Mark::Radio(style == IconStyle::Digits),
+                    None,
+                ),
+            ],
+        },
+        MenuEntry::Submenu {
+            text: text::MENU_TIMER.into(),
+            bitmap: art(MenuArt::Timer),
+            items: timer,
+        },
         MenuEntry::Separator,
-        item(
-            MenuCommand::Toggle(Metric::Cpu),
-            text::MENU_CPU,
-            Mark::Check(visible[Metric::Cpu as usize]),
-        ),
-        item(
-            MenuCommand::Toggle(Metric::Ram),
-            text::MENU_RAM,
-            Mark::Check(visible[Metric::Ram as usize]),
-        ),
-        item(
-            MenuCommand::ToggleShapes,
-            text::MENU_SHAPES,
-            Mark::Check(shapes),
-        ),
         item(
             MenuCommand::ToggleAutostart,
             text::MENU_AUTOSTART,
             Mark::Check(autostart),
+            None,
         ),
-        MenuEntry::Separator,
-        item(MenuCommand::Exit, text::MENU_EXIT, Mark::None),
-    ]);
-    items
+        item(
+            MenuCommand::About,
+            text::MENU_ABOUT,
+            Mark::None,
+            Some(MenuArt::Logo),
+        ),
+        item(MenuCommand::Exit, text::MENU_EXIT, Mark::None, None),
+    ]
 }
 
 /// Maps a window message to an app event; `None` means "not ours".
@@ -1198,7 +1245,9 @@ mod tests {
             MenuCommand::Stopwatch,
             MenuCommand::Reset,
             MenuCommand::ToggleAutostart,
-            MenuCommand::ToggleShapes,
+            MenuCommand::Shapes,
+            MenuCommand::Digits,
+            MenuCommand::About,
         ];
         all.extend((0..config::MAX_TIMERS as u8).map(MenuCommand::Countdown));
         for c in &all {
@@ -1220,39 +1269,183 @@ mod tests {
         assert_eq!(MenuCommand::from_id(0), None);
     }
 
-    /// `(id, text, mark)` of the top-level entries; a separator is `(0, "", None)`.
-    fn shape(items: &[MenuEntry]) -> Vec<(u16, String, Mark)> {
-        items
-            .iter()
-            .map(|e| match e {
-                MenuEntry::Item { id, text, mark, .. } => (*id, text.clone(), *mark),
-                _ => (0, String::new(), Mark::None),
-            })
-            .collect()
+    fn it(id: u16, text: &str, mark: Mark) -> MenuEntry {
+        MenuEntry::Item {
+            id,
+            text: text.into(),
+            mark,
+            bitmap: None,
+        }
+    }
+
+    fn sub(text: &str, items: Vec<MenuEntry>) -> MenuEntry {
+        MenuEntry::Submenu {
+            text: text.into(),
+            bitmap: None,
+            items,
+        }
     }
 
     #[test]
-    fn fr_5_ac4_menu_items_order() {
-        let minutes = digits().timer_minutes;
-        let items = menu_items([true, false, true, true, true], &minutes, true, false);
+    fn fr_13_ac1_menu_structure_for_default_config() {
         let n = Mark::None;
-        let mut expected = vec![(4, "Секундомер".to_string(), n)];
-        for (i, m) in minutes.iter().enumerate() {
-            expected.push((100 + i as u16, format!("Таймер {m} мин"), n));
+        let got = menu(Icons::default(), &[3, 90], true, IconStyle::Shapes, |_| {
+            None
+        });
+        let want = vec![
+            sub(
+                "Значки",
+                vec![
+                    it(2, "CPU", Mark::Check(true)),
+                    it(3, "RAM", Mark::Check(true)),
+                    it(9, "GPU", Mark::Check(true)),
+                    it(10, "Мышь", Mark::Check(true)),
+                    it(11, "Таймер", Mark::Check(true)),
+                ],
+            ),
+            sub(
+                "Вид",
+                vec![
+                    it(7, "Фигуры", Mark::Radio(true)),
+                    it(8, "Цифры", Mark::Radio(false)),
+                ],
+            ),
+            sub(
+                "Таймер",
+                vec![
+                    it(100, "3 мин", n),
+                    it(101, "90 мин", n),
+                    it(4, "Секундомер", n),
+                    it(5, "Сброс", n),
+                ],
+            ),
+            MenuEntry::Separator,
+            it(6, "Автозапуск", Mark::Check(true)),
+            it(12, "О программе", n),
+            it(1, "Выход", n),
+        ];
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn fr_13_ac1_check_and_radio_states_follow_inputs() {
+        let icons = Icons {
+            cpu: false,
+            gpu: false,
+            ..Icons::default()
+        };
+        let got = menu(icons, &[5], false, IconStyle::Digits, |_| None);
+        let MenuEntry::Submenu { items, .. } = &got[0] else {
+            panic!("icons submenu")
+        };
+        assert_eq!(items[0], it(2, "CPU", Mark::Check(false)));
+        assert_eq!(items[2], it(9, "GPU", Mark::Check(false)));
+        assert_eq!(items[3], it(10, "Мышь", Mark::Check(true)));
+        let MenuEntry::Submenu { items, .. } = &got[1] else {
+            panic!("view submenu")
+        };
+        assert_eq!(items[0], it(7, "Фигуры", Mark::Radio(false)));
+        assert_eq!(items[1], it(8, "Цифры", Mark::Radio(true)));
+        assert_eq!(got[4], it(6, "Автозапуск", Mark::Check(false)));
+    }
+
+    /// Fake handle value that encodes the art, so the test sees which art each entry asked for.
+    fn fake(a: MenuArt) -> Option<HBITMAP> {
+        Some(HBITMAP(a as usize as *mut std::ffi::c_void))
+    }
+
+    #[test]
+    fn fr_13_ac3_art_is_asked_per_entry() {
+        let got = menu(Icons::default(), &[3], false, IconStyle::Shapes, fake);
+        let art = |e: &MenuEntry| match e {
+            MenuEntry::Item { bitmap, .. } | MenuEntry::Submenu { bitmap, .. } => *bitmap,
+            MenuEntry::Separator => None,
+        };
+        let MenuEntry::Submenu { items, .. } = &got[0] else {
+            panic!("icons submenu")
+        };
+        let want = [
+            MenuArt::Cpu,
+            MenuArt::Ram,
+            MenuArt::Gpu,
+            MenuArt::Mouse,
+            MenuArt::Timer,
+        ];
+        for (e, a) in items.iter().zip(want) {
+            assert_eq!(art(e), fake(a));
         }
-        expected.extend([
-            (5, "Сброс".to_string(), n),
-            (0, String::new(), n),
-            (2, "CPU".to_string(), Mark::Check(true)),
-            (3, "RAM".to_string(), Mark::Check(false)),
-            (7, "Фигуры".to_string(), Mark::Check(false)),
-            (6, "Автозапуск".to_string(), Mark::Check(true)),
-            (0, String::new(), n),
-            (1, "Выход".to_string(), n),
-        ]);
-        assert_eq!(shape(&items), expected);
-        let on = shape(&menu_items([true; 5], &minutes, true, true));
-        assert!(on.contains(&(7, "Фигуры".to_string(), Mark::Check(true))));
+        assert_eq!(art(&got[0]), fake(MenuArt::Cpu));
+        assert_eq!(art(&got[1]), None);
+        assert_eq!(art(&got[2]), fake(MenuArt::Timer));
+        assert_eq!(art(&got[5]), fake(MenuArt::Logo));
+        assert_eq!(art(&got[6]), None);
+        assert_eq!(art(&got[4]), None);
+    }
+
+    #[test]
+    fn fr_13_ac3_failed_art_never_drops_an_item() {
+        let with = menu(Icons::default(), &[3], false, IconStyle::Shapes, fake);
+        let without = menu(Icons::default(), &[3], false, IconStyle::Shapes, |_| None);
+        let count = |v: &[MenuEntry]| {
+            v.iter()
+                .map(|e| match e {
+                    MenuEntry::Submenu { items, .. } => 1 + items.len(),
+                    _ => 1,
+                })
+                .sum::<usize>()
+        };
+        assert_eq!(count(&with), count(&without));
+    }
+
+    #[test]
+    fn fr_13_ac1_no_ellipsis_and_no_arrow_in_texts() {
+        let got = menu(Icons::default(), &[3], true, IconStyle::Shapes, |_| None);
+        fn texts(v: &[MenuEntry], out: &mut Vec<String>) {
+            for e in v {
+                match e {
+                    MenuEntry::Item { text, .. } => out.push(text.clone()),
+                    MenuEntry::Submenu { text, items, .. } => {
+                        out.push(text.clone());
+                        texts(items, out);
+                    }
+                    MenuEntry::Separator => {}
+                }
+            }
+        }
+        let mut all = Vec::new();
+        texts(&got, &mut all);
+        assert!(all.len() > 10);
+        assert!(all.iter().all(|t| !t.ends_with('…') && !t.contains('▸')));
+    }
+
+    #[test]
+    fn fr_13_ac1_built_menu_has_radio_type_on_view_items() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMenuItemInfoW, MENUITEMINFOW, MFT_RADIOCHECK, MIIM_FTYPE, MIIM_SUBMENU,
+        };
+        let built = tray::OwnedMenu::build(&menu(
+            Icons::default(),
+            &[3],
+            true,
+            IconStyle::Shapes,
+            |_| None,
+        ))
+        .expect("menu");
+        let info = |m, pos, mask| {
+            let mut i = MENUITEMINFOW {
+                cbSize: size_of::<MENUITEMINFOW>() as u32,
+                fMask: mask,
+                ..Default::default()
+            };
+            // SAFETY: valid menu handle; `i` has the right cbSize.
+            unsafe { GetMenuItemInfoW(m, pos, true, &mut i).expect("info") };
+            i
+        };
+        let view = info(built.handle(), 1, MIIM_SUBMENU).hSubMenu;
+        for pos in 0..2 {
+            let t = info(view, pos, MIIM_FTYPE).fType;
+            assert_ne!(t.0 & MFT_RADIOCHECK.0, 0, "item {pos}");
+        }
     }
 
     #[test]
@@ -1304,17 +1497,6 @@ mod tests {
         let c = config::load(&path, |_, _| panic!("no log"));
         assert_eq!(c.icon_style, IconStyle::Digits);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn fr_8_ac1_custom_timer_list_in_menu() {
-        let items = shape(&menu_items([true; 5], &[3, 90], false, true));
-        let timers: Vec<_> = items
-            .iter()
-            .filter(|(i, _, _)| (100..110).contains(i))
-            .map(|(i, t, _)| (*i, t.as_str()))
-            .collect();
-        assert_eq!(timers, [(100, "Таймер 3 мин"), (101, "Таймер 90 мин")]);
     }
 
     #[test]

@@ -8,7 +8,16 @@ pub const MENU_EXIT: &str = "Выход";
 /// Context menu check items (spec wording).
 pub const MENU_CPU: &str = "CPU";
 pub const MENU_RAM: &str = "RAM";
+pub const MENU_GPU: &str = "GPU";
+pub const MENU_MOUSE: &str = "Мышь";
+pub const MENU_TIMER: &str = "Таймер";
+/// Submenus and radio items (FR-13).
+pub const MENU_ICONS: &str = "Значки";
+pub const MENU_VIEW: &str = "Вид";
 pub const MENU_SHAPES: &str = "Фигуры";
+pub const MENU_DIGITS: &str = "Цифры";
+/// Opens a message box, but the text has no ellipsis (docs/decisions.md).
+pub const MENU_ABOUT: &str = "О программе";
 /// Shown when the tray icon size is below the smallest pixel grid.
 pub const ICON_TOO_SMALL: &str = "Значок меньше 16 пикселей";
 pub const MENU_AUTOSTART: &str = "Автозапуск";
@@ -17,9 +26,9 @@ pub const MENU_AUTOSTART: &str = "Автозапуск";
 pub const MENU_STOPWATCH: &str = "Секундомер";
 pub const MENU_RESET: &str = "Сброс";
 
-/// Menu item that starts a countdown of `minutes`.
+/// Menu item that starts a countdown of `minutes`; it sits inside the «Таймер» submenu (Q-M5).
 pub fn timer_item(minutes: u32) -> String {
-    format!("Таймер {minutes} мин")
+    format!("{minutes} мин")
 }
 
 /// Title of the end-of-countdown notification.
