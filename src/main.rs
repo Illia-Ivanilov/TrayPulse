@@ -7,6 +7,9 @@ mod error;
 mod font;
 mod grids;
 mod log;
+// Used from stage 16 (menu); the allow goes then.
+#[cfg_attr(not(test), allow(dead_code))]
+mod logo;
 mod render;
 mod sources;
 mod text;
