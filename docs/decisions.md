@@ -89,3 +89,4 @@ One line each: date – decision – reason.
 2026-12-06 – Grids (S3D): the manual checks of stage 3d passed (user), including Private Bytes ≤ 10 MB and idle CPU < 0.5 % on a release build over one hour; stage 3d is closed.
 2026-12-06 – Status colours (S14): digits take the shape tone and the grid status fills (yellow/red, overrides included) instead of separate orange/red constants; RAM and the mouse warn are coloured too, mouse thresholds are inclusive as for shapes – one status per value in both modes (user decision).
 2026-12-06 – Status colours (S14): digits redraw when the digit colour changes, not on every tone change – `None` → `Ok` and the timer tone keep the theme colour and must not redraw.
+2026-12-06 – Status colours (S14): the manual checks of stage 14 passed (user); stage 14 is closed.
