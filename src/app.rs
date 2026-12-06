@@ -2,13 +2,13 @@
 
 use crate::config::{self, Config, IconStyle, Icons};
 use crate::error::Error;
-use crate::render::{self, OwnedIcon};
+use crate::render::{self, OwnedBitmap, OwnedIcon};
 use crate::sources::gpu::Gpu;
 use crate::sources::mouse::{self, Update};
 use crate::sources::timer::{self, Mode, Timer};
 use crate::sources::{cpu, mem};
 use crate::tray::{self, Mark, MenuEntry, WM_TRAY};
-use crate::{grids, log, text, theme};
+use crate::{grids, log, logo, text, theme};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -123,6 +123,78 @@ pub enum MenuArt {
     Mouse,
     Timer,
     Logo,
+}
+
+impl MenuArt {
+    pub const ALL: [MenuArt; 6] = [
+        MenuArt::Cpu,
+        MenuArt::Ram,
+        MenuArt::Gpu,
+        MenuArt::Mouse,
+        MenuArt::Timer,
+        MenuArt::Logo,
+    ];
+}
+
+/// Menu bitmaps for one size and colour table (FR-13 AC3); a menu does not own them, so they
+/// stay here until the key changes and are freed on drop.
+pub struct MenuIcons {
+    made_for: (i32, theme::GridColors),
+    /// Indexed by `MenuArt as usize`; `None` = that entry shows text only.
+    bitmaps: [Option<OwnedBitmap>; 6],
+}
+
+impl MenuIcons {
+    /// Neutral look: grids at level 100 in `Tone::Ok`, the timer Flat in `Tone::Timer`, the logo.
+    /// Any failure leaves its slot `None`; one ERROR is logged per build.
+    fn build(
+        size: i32,
+        colors: theme::GridColors,
+        grids: &grids::Grids,
+        logo: Option<&logo::Mark>,
+    ) -> MenuIcons {
+        let t = u32::try_from(size).unwrap_or(0);
+        let mut failed = None;
+        let mut bitmap = |px: Option<Vec<u32>>| {
+            let r = px
+                .ok_or(Error::Icon(text::ICON_TOO_SMALL))
+                .and_then(|p| Ok(render::bitmap_from_pixels(&p, size)?));
+            r.map_err(|e| failed.get_or_insert(e)).ok()
+        };
+        let mut grid = |icon: grids::Icon, flat_timer: bool| {
+            let tone = if flat_timer {
+                theme::Tone::Timer
+            } else {
+                theme::Tone::Ok
+            };
+            bitmap(grids::render(
+                grids,
+                icon,
+                t,
+                100,
+                &colors.paint(tone, flat_timer),
+            ))
+        };
+        let bitmaps = [
+            grid(grids::Icon::Cpu, false),
+            grid(grids::Icon::Ram, false),
+            grid(grids::Icon::Gpu, false),
+            grid(grids::Icon::Mouse, false),
+            grid(grids::Icon::Timer, true),
+            logo.and_then(|m| bitmap(logo::render(m, t))),
+        ];
+        if let Some(e) = failed {
+            log::log("ERROR", &format!("menu icons: {e}"));
+        }
+        MenuIcons {
+            made_for: (size, colors),
+            bitmaps,
+        }
+    }
+
+    pub fn handle(&self, art: MenuArt) -> Option<HBITMAP> {
+        self.bitmaps[art as usize].as_ref().map(OwnedBitmap::handle)
+    }
 }
 
 /// The grouped context menu of FR-13 AC1. `icons` is what the user wants shown (check state),
@@ -414,6 +486,10 @@ pub struct State {
     mem_failed: bool,
     /// A non-`Absent` mouse update arrived: the dongle exists, so the mouse icon can be shown.
     mouse_seen: bool,
+    /// First logo mark of the shipped art; `None` when the file does not parse (logged once).
+    logo: Option<logo::Mark>,
+    /// Built on the first menu, rebuilt when the size or the light colours change.
+    menu_icons: Option<MenuIcons>,
     pub config: Config,
     /// Where `save_config` writes; `None` when `APPDATA` is unset.
     pub config_path: Option<PathBuf>,
@@ -423,6 +499,13 @@ impl State {
     pub fn new(config: Config) -> Result<State, Error> {
         let style = current_style(&config);
         let grids = grids::parse(grids::PRO)?;
+        let logo = match logo::parse(logo::LOGO) {
+            Ok(marks) => marks.into_iter().next(),
+            Err(e) => {
+                log::log("ERROR", &format!("logo: {e}"));
+                None
+            }
+        };
         let shown = render::format_value(None);
         let icons = config.icons;
         let slot = |m: Metric, shown: String, tip: String| -> Result<Slot, Error> {
@@ -474,9 +557,29 @@ impl State {
             cpu_failed: false,
             mem_failed: false,
             mouse_seen: false,
+            logo,
+            menu_icons: None,
             config,
             config_path: None,
         })
+    }
+
+    /// Menu bitmaps for the current size, always in the light colours: the standard menu is light
+    /// in both Windows themes (Q-M2).
+    pub fn menu_icons(&mut self) -> &MenuIcons {
+        let colors =
+            theme::grid_colors(Some(1), &self.config.colors.dark, &self.config.colors.light);
+        let wanted = (self.style.size, colors);
+        let fresh = match self.menu_icons.take() {
+            Some(m) if m.made_for == wanted => m,
+            // The old bitmaps are deleted here, after the new ones are made.
+            old => {
+                let new = MenuIcons::build(wanted.0, colors, &self.grids, self.logo.as_ref());
+                drop(old);
+                new
+            }
+        };
+        self.menu_icons.insert(fresh)
     }
 
     /// Enables the GPU source; its icon is shown unless the user hid it.
@@ -1395,6 +1498,142 @@ mod tests {
                 .sum::<usize>()
         };
         assert_eq!(count(&with), count(&without));
+    }
+
+    /// `(width, height)` of a bitmap, `None` when the handle is not a live GDI object.
+    fn bitmap_size(h: HBITMAP) -> Option<(i32, i32)> {
+        use windows::Win32::Graphics::Gdi::{BITMAP, GetObjectW};
+        let mut bm = BITMAP::default();
+        // SAFETY: the out pointer matches the size passed; a stale handle only makes this fail.
+        let n = unsafe {
+            GetObjectW(
+                h.into(),
+                size_of::<BITMAP>() as i32,
+                Some((&mut bm as *mut BITMAP).cast()),
+            )
+        };
+        (n > 0).then_some((bm.bmWidth, bm.bmHeight))
+    }
+
+    #[test]
+    fn fr_13_ac3_cache_builds_six_bitmaps_per_size() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        for size in [16, 24, 32] {
+            state.style.size = size;
+            let icons = state.menu_icons();
+            for a in MenuArt::ALL {
+                let h = icons.handle(a).expect("bitmap");
+                assert_eq!(bitmap_size(h), Some((size, size)), "{a:?} at {size}");
+            }
+        }
+    }
+
+    #[test]
+    fn fr_13_ac3_cache_is_reused_and_old_bitmaps_are_deleted_on_resize() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        state.style.size = 16;
+        let first = MenuArt::ALL.map(|a| state.menu_icons().handle(a));
+        assert_eq!(first, MenuArt::ALL.map(|a| state.menu_icons().handle(a)));
+        state.style.size = 24;
+        let second = MenuArt::ALL.map(|a| state.menu_icons().handle(a));
+        for (old, new) in first.into_iter().zip(second) {
+            let (old, new) = (old.expect("old"), new.expect("new"));
+            assert_ne!(old, new);
+            assert_eq!(bitmap_size(old), None);
+            assert_eq!(bitmap_size(new), Some((24, 24)));
+        }
+    }
+
+    #[test]
+    fn fr_13_ac3_light_colours_change_rebuilds_the_cache() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        let before = state.menu_icons().handle(MenuArt::Cpu);
+        state.config.colors.light.ok = Some(0x00AA00);
+        assert_ne!(state.menu_icons().handle(MenuArt::Cpu), before);
+        // The dark table is not used by the menu: no rebuild.
+        let again = state.menu_icons().handle(MenuArt::Cpu);
+        state.config.colors.dark.ok = Some(0x00BB00);
+        assert_eq!(state.menu_icons().handle(MenuArt::Cpu), again);
+    }
+
+    #[test]
+    fn fr_13_ac3_too_small_size_leaves_text_only_items() {
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        state.style.size = 8;
+        let icons = state.menu_icons();
+        assert!(MenuArt::ALL.iter().all(|&a| icons.handle(a).is_none()));
+        let with = menu(Icons::default(), &[3], false, IconStyle::Shapes, |a| {
+            icons.handle(a)
+        });
+        let without = menu(Icons::default(), &[3], false, IconStyle::Shapes, |_| None);
+        assert_eq!(with, without);
+        assert_eq!(with.len(), 7);
+    }
+
+    #[test]
+    fn fr_13_ac3_cpu_menu_pixels_are_the_premultiplied_grid() {
+        use windows::Win32::Graphics::Gdi::{BITMAP, GetObjectW};
+        let _g = render::gdi_lock();
+        let mut state = State::new(Config::default()).expect("state");
+        state.style.size = 16;
+        let h = state.menu_icons().handle(MenuArt::Cpu).expect("bitmap");
+        let colors = theme::grid_colors(Some(1), &Default::default(), &Default::default());
+        let want = render::premultiply(
+            &grids::render(
+                &state.grids,
+                grids::Icon::Cpu,
+                16,
+                100,
+                &colors.paint(theme::Tone::Ok, false),
+            )
+            .expect("grid"),
+        );
+        let mut bm = BITMAP::default();
+        // SAFETY: valid handle; the out pointer matches the size passed.
+        let n = unsafe {
+            GetObjectW(
+                h.into(),
+                size_of::<BITMAP>() as i32,
+                Some((&mut bm as *mut BITMAP).cast()),
+            )
+        };
+        assert!(n > 0);
+        // SAFETY: a DIB section's `bmBits` points at its 16 * 16 u32 pixels.
+        let got = unsafe { std::slice::from_raw_parts(bm.bmBits.cast::<u32>(), 256) };
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn fr_13_ac3_no_gdi_leak_menu_with_icons() {
+        use windows::Win32::System::Threading::{
+            GR_GDIOBJECTS, GetCurrentProcess, GetGuiResources,
+        };
+        let _g = render::gdi_lock();
+        let count = || {
+            // SAFETY: the current-process pseudo-handle is always valid.
+            unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) }
+        };
+        let mut state = State::new(Config::default()).expect("state");
+        let mut round = |i: usize| {
+            state.style.size = if i.is_multiple_of(2) { 16 } else { 24 };
+            let icons = state.menu_icons();
+            let items = menu(Icons::default(), &[3], true, IconStyle::Shapes, |a| {
+                icons.handle(a)
+            });
+            drop(tray::OwnedMenu::build(&items).expect("menu"));
+        };
+        round(0);
+        round(1);
+        let before = count();
+        for i in 0..1000 {
+            round(i);
+        }
+        // The cache holds six bitmaps of size 24 both before and after (last round is odd).
+        assert_eq!(count(), before);
     }
 
     #[test]

@@ -119,6 +119,40 @@ pub fn scale_nearest(pixels: &[u32], size: usize, factor: usize) -> Vec<u32> {
         .collect()
 }
 
+/// Straight-alpha ARGB to premultiplied: each colour channel `c * a / 255`, rounded; alpha kept.
+pub fn premultiply(argb: &[u32]) -> Vec<u32> {
+    argb.iter()
+        .map(|p| {
+            let a = p >> 24;
+            let ch = |shift: u32| (((p >> shift) & 0xFF) * a + 127) / 255;
+            (a << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)
+        })
+        .collect()
+}
+
+/// Owned `HBITMAP` (32 bpp DIB section); deleted on drop. A menu does not own its bitmaps.
+pub struct OwnedBitmap(Gdi);
+
+impl OwnedBitmap {
+    /// Raw handle; still owned by `self`.
+    pub fn handle(&self) -> HBITMAP {
+        HBITMAP((self.0).0.0)
+    }
+}
+
+/// Bitmap for a menu item from straight-alpha ARGB (`size`x`size`): premultiplied, top-down.
+pub fn bitmap_from_pixels(argb: &[u32], size: i32) -> Result<OwnedBitmap> {
+    let n = usize::try_from(size).map_err(|_| E_INVALIDARG)?;
+    if n == 0 || argb.len() != n * n {
+        return Err(E_INVALIDARG.into());
+    }
+    let (bmp, bits) = dib(size)?;
+    let px = premultiply(argb);
+    // SAFETY: the DIB holds `size * size` u32 pixels, `px` has exactly that many.
+    unsafe { std::ptr::copy_nonoverlapping(px.as_ptr(), bits, px.len()) };
+    Ok(OwnedBitmap(bmp))
+}
+
 /// Draws `text` into a `size` px icon in `color` (0xRRGGBB).
 pub fn icon(text: &str, size: i32, color: u32) -> Result<OwnedIcon> {
     icon_from_pixels(&pixels(text, size, color)?, size)
@@ -279,6 +313,63 @@ mod tests {
             assert!(n > 0);
             assert_eq!((bm.bmWidth, bm.bmHeight), (24, 24));
         }
+    }
+
+    #[test]
+    fn fr_13_ac3_premultiply() {
+        let out = premultiply(&[0x00FF_FFFF, 0xFF12_3456, 0x80FF_8040, 0x01FF_FFFF]);
+        assert_eq!(out[0], 0);
+        assert_eq!(out[1], 0xFF12_3456);
+        assert_eq!(out[2], 0x8080_4020);
+        for (p, q) in out.iter().zip([0, 0xFF12_3456, 0x80FF_8040, 0x01FF_FFFF]) {
+            let a = p >> 24;
+            assert_eq!(a, q >> 24);
+            assert!([16, 8, 0].iter().all(|s| (p >> s) & 0xFF <= a));
+        }
+    }
+
+    #[test]
+    fn fr_13_ac3_bitmap_is_32bpp_dib_section() {
+        use windows::Win32::Graphics::Gdi::DIBSECTION;
+        let _g = lock();
+        let src: Vec<u32> = (0..16 * 16)
+            .map(|i| (i % 256) << 24 | 0x00FF_8040)
+            .collect();
+        let bmp = bitmap_from_pixels(&src, 16).expect("bitmap");
+        let mut ds = DIBSECTION::default();
+        // SAFETY: valid handle and out pointer of the size passed.
+        let n = unsafe {
+            GetObjectW(
+                bmp.handle().into(),
+                size_of::<DIBSECTION>() as i32,
+                Some((&mut ds as *mut DIBSECTION).cast()),
+            )
+        };
+        assert_eq!(n, size_of::<DIBSECTION>() as i32);
+        let b = ds.dsBm;
+        assert_eq!((b.bmBitsPixel, b.bmWidth, b.bmHeight), (32, 16, 16));
+        // GetObject reports biHeight positive even for a top-down DIB, so the sign cannot be read
+        // back; the pixel comparison below pins the row order in memory instead.
+        // SAFETY: the DIB section owns `16 * 16` u32 pixels at `bmBits`.
+        let got = unsafe { std::slice::from_raw_parts(b.bmBits.cast::<u32>(), 256) };
+        assert_eq!(got, premultiply(&src));
+        assert!(bitmap_from_pixels(&src, 15).is_err());
+    }
+
+    #[test]
+    fn fr_13_ac3_no_gdi_leak_over_10000_bitmaps() {
+        let _g = lock();
+        let count = || {
+            // SAFETY: the current-process pseudo-handle is always valid.
+            unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) }
+        };
+        let px = vec![0x80FF_FFFF; 16 * 16];
+        drop(bitmap_from_pixels(&px, 16).expect("warm-up"));
+        let before = count();
+        for _ in 0..10_000 {
+            drop(bitmap_from_pixels(&px, 16).expect("bitmap"));
+        }
+        assert_eq!(count(), before);
     }
 
     #[test]

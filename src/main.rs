@@ -7,8 +7,6 @@ mod error;
 mod font;
 mod grids;
 mod log;
-// Used from stage 16 (menu); the allow goes then.
-#[cfg_attr(not(test), allow(dead_code))]
 mod logo;
 mod render;
 mod sources;
@@ -16,7 +14,7 @@ mod text;
 mod theme;
 mod tray;
 
-use app::{Change, Event, MenuCommand, Metric, State};
+use app::{Change, Event, MenuArt, MenuCommand, Metric, State};
 use error::Error;
 use sources::gpu;
 use sources::mouse::{self, MouseThread, Update};
@@ -147,19 +145,24 @@ unsafe extern "system" fn wnd_proc(
         }
         Some(Event::ShowMenu { x, y }) => {
             // No state: re-entered during a Shell call; the user can right-click again.
-            let Some((icons, minutes, style)) = STATE.with_borrow(|s| {
-                s.as_ref().map(|s| {
+            // The bitmaps stay in the state's cache; the menu only borrows the handles.
+            let Some((icons, minutes, style, art)) = STATE.with_borrow_mut(|s| {
+                s.as_mut().map(|s| {
+                    let art = s.menu_icons();
+                    let art = MenuArt::ALL.map(|a| art.handle(a));
                     (
                         s.config.icons,
                         s.config.timer_minutes.clone(),
                         s.config.icon_style,
+                        art,
                     )
                 })
             }) else {
                 return LRESULT(0);
             };
-            // Menu pictures come with S16-T7; until then every entry is text only.
-            let items = app::menu(icons, &minutes, autostart::menu_checked(), style, |_| None);
+            let items = app::menu(icons, &minutes, autostart::menu_checked(), style, |a| {
+                art[a as usize]
+            });
             match tray::OwnedMenu::build(&items) {
                 Ok(menu) => tray::show_menu(hwnd, &menu, x, y),
                 Err(e) => log::log("ERROR", &e.to_string()),
