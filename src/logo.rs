@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn fr_12_ac1_shipped_logo_parses() {
         let marks = parse(LOGO).expect("shipped logo parses");
-        assert!((1..=2).contains(&marks.len()));
+        assert_eq!(marks.len(), 1);
         for m in &marks {
             for (g, &n) in m.grids.iter().zip(&SIZES) {
                 assert_eq!(g.len(), (n * n) as usize);
