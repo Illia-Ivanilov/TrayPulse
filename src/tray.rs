@@ -115,6 +115,7 @@ impl OwnedMenu {
             if !wide.is_empty() {
                 info.dwTypeData = PWSTR(wide.as_mut_ptr());
             }
+            // `u32::MAX` by position appends the item at the end.
             // SAFETY: valid menu; `info` has the right cbSize and `wide` is NUL-terminated and
             // outlives the call (the menu copies it).
             unsafe { InsertMenuItemW(menu.0, u32::MAX, true, &info)? };
@@ -257,7 +258,7 @@ mod tests {
         }
     }
 
-    /// What `GetMenuItemInfoW` reports for the item at `pos`: (type, state, id, submenu, bitmap).
+    /// `GetMenuItemInfoW` of the item at `pos` with id, type, state, submenu and bitmap requested.
     fn read(menu: HMENU, pos: u32) -> MENUITEMINFOW {
         let mut info = MENUITEMINFOW {
             cbSize: size_of::<MENUITEMINFOW>() as u32,

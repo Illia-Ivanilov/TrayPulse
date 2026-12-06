@@ -205,7 +205,7 @@ unsafe extern "system" fn wnd_proc(
                 config::IconStyle::Digits
             };
             with_state(|s| {
-                // Choosing the active mode is a no-op inside `set_icon_style`.
+                // Choosing the active mode: nothing to redraw or save.
                 if s.config.icon_style == next {
                     return;
                 }

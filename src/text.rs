@@ -39,7 +39,7 @@ pub fn about_text(version: &str, url: &str) -> String {
     format!(
         "TrayPulse {version}
 
-Монитор CPU, RAM, GPU, мыши и таймер в системном трее.
+Показывает загрузку CPU и RAM, температуру GPU, заряд мыши и таймер в системном трее.
 
 {url}"
     )
@@ -111,6 +111,7 @@ pub fn timer_tip(stopwatch: bool, paused: bool, clock: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sources::mem::tenths_of_gb;
 
     #[test]
     fn fr_13_ac4_about_text_has_name_version_url() {
@@ -139,8 +140,6 @@ mod tests {
             }
         }
     }
-    use crate::sources::mem::tenths_of_gb;
-
     #[test]
     fn fr_5_ac3_timer_tip_fits_sz_tip() {
         assert_eq!(timer_tip(true, false, "1:05"), "Секундомер: 1:05");
