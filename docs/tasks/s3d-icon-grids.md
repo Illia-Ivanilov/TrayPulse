@@ -1,6 +1,6 @@
 # Stage 3d – Icon grids (FR-2 AC10–AC12 rework)
 
-Status: plan approved by the user's answers to Q-G1…Q-G6 (2026-12-04). T1–T8 done; the preview sheets are approved and the user decided the timer is Flat at all sizes; manual checks are open.
+Status: DONE. Plan approved by the user's answers to Q-G1…Q-G6 (2026-12-04). T1–T8 done; the preview sheets are approved and the user decided the timer is Flat at all sizes; the manual checks were passed by the user on 2026-12-06.
 
 Branch: `feat/icon-grids` from fresh `develop` (PR #22 merged). Source: the user's request of 2026-12-04. Art source of truth: `assets/icons/TrayPulse grids PRO.txt` (the file name has **spaces**; not edited, not renamed; committed unchanged in T1 because the build needs it). Rules reference: `tools/render_grids.py` (Python, reference only, not built, not run in CI; committed in T1; ported one to one, a deviation is a bug unless listed under "Decisions" below).
 
@@ -76,7 +76,7 @@ Size: about 1300 added / 1200 deleted lines. Two MRs recommended: (1) T1–T6 (n
 - **Stop**: show the sheets to the user (especially the 24/32 Flat timer and the 16 px grids). Nothing is wired before the user approves. A 16 px grid that looks wrong is reported, the art is never edited.
 - **Depends on**: T3, T5.
 
-### S3D-T7 – Wire grids into the app, remove the old renderer (FR-2 AC9–AC12) – DONE (Private Bytes and idle CPU on a release build still to be measured)
+### S3D-T7 – Wire grids into the app, remove the old renderer (FR-2 AC9–AC12) – DONE
 - **Files**: `src/app.rs`, `src/main.rs`, `src/theme.rs`, `src/text.rs`, `src/error.rs`, `src/shapes.rs` (deleted).
 - **What**:
   - `app.rs`: `Style.shapes: ShapeColors` → `Style.colors: theme::GridColors` (`current_style` uses `grid_colors`); `State.grids: grids::Grids` parsed in `State::new`; `fn kind` → `fn icon(m: Metric, charging: bool) -> grids::Icon` (charging mouse → `MouseCharging`); `draw(metric, text, look, style, grids: &Grids)`: shapes = `grids::render(grids, icon, t, look.level, &style.colors.paint(look.tone, metric == Metric::Timer))`, `None` → `Error::Icon(text::ICON_TOO_SMALL)`, then `render::icon_from_pixels`; `update_look_to` redraw key = `grids::step` of the slot's grid at `fit(size).s` (plus tone and charging, unchanged); `render_all`, `readd`, `restyle_to` pass `&self.grids`. Charging mouse: tone stays `Ok` from `falling`, level is the real battery percent.
@@ -93,13 +93,13 @@ Size: about 1300 added / 1200 deleted lines. Two MRs recommended: (1) T1–T6 (n
 - **Depends on**: T7.
 
 ## Check by hand (user; the stage is not closed without confirmation)
-- [ ] Real tray at 100 / 125 / 150 / 175 % (16 / 20 / 24 / 28 px) on the dark and the light panel, looked at through the screen magnifier: crisp, no fringe, statuses readable
-- [ ] Flat timer at 24 and 32 px (150 % and 200 %): ring fills clockwise from 12, colour blue, stopped/paused does not move
-- [ ] Light yellow (`D4A200` fill) is readable on the light panel
-- [ ] Charging mouse shows the bolt, is green and fills to the real level; no data shows the empty grey silhouette
-- [ ] «Фигуры» still switches modes without restart
-- [ ] No growth of GDI objects and Private Bytes over one hour (Task Manager columns)
-- [ ] Idle CPU < 0.5 % and Private Bytes ≤ 10 MB measured on a release build (numbers into decisions)
+- [x] Real tray at 100 / 125 / 150 / 175 % (16 / 20 / 24 / 28 px) on the dark and the light panel, looked at through the screen magnifier: crisp, no fringe, statuses readable
+- [x] Flat timer at 24 and 32 px (150 % and 200 %): ring fills clockwise from 12, colour blue, stopped/paused does not move
+- [x] Light yellow (`D4A200` fill) is readable on the light panel
+- [x] Charging mouse shows the bolt, is green and fills to the real level; no data shows the empty grey silhouette
+- [x] «Фигуры» still switches modes without restart
+- [x] No growth of GDI objects and Private Bytes over one hour (Task Manager columns)
+- [x] Idle CPU < 0.5 % and Private Bytes ≤ 10 MB measured on a release build (numbers into decisions)
 
 ## Questions (all RESOLVED by the user, 2026-12-04)
 

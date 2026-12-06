@@ -86,3 +86,4 @@ One line each: date – decision – reason.
 2026-12-04 – Grids (S3D): the redraw key is `full * 3 + frac` for row icons and `level` for the timer – equal key means equal pixels.
 2026-12-04 – Grids (S3D): grids are parsed once in `State::new` and a parse error fails start-up – the file is embedded and covered by a test, so an error cannot reach a user.
 2026-12-04 – Grids (S3D): `dump_icons` includes `theme`/`grids` via `#[path]` and no longer keeps its own palette copy (supersedes the S3C line that says it keeps its own copy).
+2026-12-06 – Grids (S3D): the manual checks of stage 3d passed (user), including Private Bytes ≤ 10 MB and idle CPU < 0.5 % on a release build over one hour; stage 3d is closed.
