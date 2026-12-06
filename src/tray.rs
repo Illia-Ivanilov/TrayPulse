@@ -10,12 +10,12 @@ use windows::Win32::UI::Shell::{
     NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DestroyMenu, HMENU, InsertMenuItemW, MENUITEMINFOW, MFS_CHECKED,
-    MFS_UNCHECKED, MFT_RADIOCHECK, MFT_SEPARATOR, MFT_STRING, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID,
-    MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
+    CreatePopupMenu, DestroyMenu, HMENU, InsertMenuItemW, MB_ICONINFORMATION, MB_OK, MENUITEMINFOW,
+    MFS_CHECKED, MFS_UNCHECKED, MFT_RADIOCHECK, MFT_SEPARATOR, MFT_STRING, MIIM_BITMAP, MIIM_FTYPE,
+    MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MessageBoxW, PostMessageW, SetForegroundWindow,
+    TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
 };
-use windows::core::PWSTR;
+use windows::core::{PCWSTR, PWSTR};
 
 /// Callback message of all tray icons (FR-1.2).
 pub const WM_TRAY: u32 = WM_APP + 1;
@@ -133,6 +133,21 @@ impl Drop for OwnedMenu {
         unsafe {
             let _ = DestroyMenu(self.0);
         }
+    }
+}
+
+/// Modal message box owned by `hwnd`; call it outside any state borrow (it runs a message loop).
+pub fn about_box(hwnd: HWND, caption: &str, text: &str) {
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() };
+    let (t, c) = (wide(text), wide(caption));
+    // SAFETY: both buffers are NUL-terminated and outlive the call.
+    unsafe {
+        MessageBoxW(
+            Some(hwnd),
+            PCWSTR(t.as_ptr()),
+            PCWSTR(c.as_ptr()),
+            MB_OK | MB_ICONINFORMATION,
+        );
     }
 }
 

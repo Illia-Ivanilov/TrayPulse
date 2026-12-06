@@ -216,8 +216,12 @@ unsafe extern "system" fn wnd_proc(
             });
             return LRESULT(0);
         }
-        // The message box arrives with S16-T5.
-        Some(Event::Command(MenuCommand::About)) => return LRESULT(0),
+        Some(Event::Command(MenuCommand::About)) => {
+            // Outside `with_state`: the modal loop keeps dispatching ticks and tray messages.
+            let body = text::about_text(env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_REPOSITORY"));
+            tray::about_box(hwnd, text::ABOUT_CAPTION, &body);
+            return LRESULT(0);
+        }
         Some(Event::Command(MenuCommand::ToggleAutostart)) => {
             autostart::toggle_from_menu();
             return LRESULT(0);
