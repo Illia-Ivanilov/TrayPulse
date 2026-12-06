@@ -1,9 +1,10 @@
+<img src="assets/brand/logo-256.png" alt="TrayPulse logo" width="128">
+
 # TrayPulse
 
 A lightweight Windows tray monitor written in Rust. It shows CPU load, RAM usage, GPU temperature, mouse battery and a timer as separate tray icons. By default each icon is a silhouette (CPU, RAM, thermometer, mouse, timer ring) that fills by level and changes colour by status (green, yellow, red), drawn from pixel grids at 16, 20, 24 and 32 px. Digits mode is the fallback, with the same yellow/red status colours: tick or untick «Фигуры» in the tray menu to switch. No administrator rights, no drivers, no network access.
 
-![TrayPulse in the tray](docs/screenshot.png)
-<!-- TODO: the user commits docs/screenshot.png -->
+![TrayPulse tray icons](docs/banner.jpg)
 
 ## Install
 

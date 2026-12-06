@@ -18,6 +18,7 @@ target/
 
 # python caches
 __pycache__/
+*.py[cod]
 
 # local research scripts and logs for the mouse dongle (testing only)
 docs/mouse-battery/
