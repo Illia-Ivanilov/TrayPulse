@@ -24,15 +24,15 @@ One line each: date – decision – reason.
 2026-11-25 – «100» stays condensed on the icon, `format_value` is not clamped to «99» – the user judged live values in the tray at 100% scale and accepted it; closes the stage 3 deferral.
 2026-11-25 – Single digits are drawn larger than two-digit values (`HEIGHT_EIGHTHS_1` vs `HEIGHT_EIGHTHS_N`) – by design, two glyphs need the width; the user saw the difference in the live tray and accepted it.
 2026-11-25 – The old `%LOCALAPPDATA%\taskmon` folder and the `Local\taskmon-single-instance` mutex are abandoned by the rename – nothing migrates; delete the old log folder by hand.
-2026-11-25 – The timer icon is always visible with no menu checkbox, so CPU and RAM can both be hidden (the «last visible icon» rule from stage 4 is unchanged); the menu stays reachable through the timer icon (stage 5, Q2).
+2026-11-25 – The timer icon is always visible with no menu checkbox, so CPU and RAM can both be hidden (the «last visible icon» rule from stage 4 is unchanged); the menu stays reachable through the timer icon (stage 5, Q2). SUPERSEDED by S16 (2026-12-06).
 2026-11-25 – Timer defaults (stage 5, Q1): (a) starts as a stopped stopwatch showing «0»; (b) stopwatch icon shows seconds in the first minute, then whole minutes, capped at 999; (c) tooltip «Секундомер: 1:05» / «Таймер: 24:59» with « (пауза)» suffix when paused; (d) a click on a finished countdown restarts it from the full duration.
 2026-11-25 – Timer menu lengths are `const TIMER_MINUTES = [5, 10, 15, 25, 45, 60]` in `app.rs` until config at stage 8 (FR-5 Q3 option a) – FR-8 scope, same as `POLL_INTERVAL_MS`. Done by FR-8 (S8-T3): now `config.timer_minutes`.
-2026-11-25 – Choosing a timer menu item («Секундомер», «Таймер N мин») starts it at once; «Сброс» stops it and shows the start value (stage 5, Q1 e).
-2026-11-25 – Timer texts (stage 5, Q3): menu «Секундомер», «Таймер N мин», «Сброс»; balloon title «Таймер», body «Таймер на N мин завершён».
+2026-11-25 – Choosing a timer menu item («Секундомер», «Таймер N мин») starts it at once; «Сброс» stops it and shows the start value (stage 5, Q1 e). SUPERSEDED by S16 (2026-12-06).
+2026-11-25 – Timer texts (stage 5, Q3): menu «Секундомер», «Таймер N мин», «Сброс»; balloon title «Таймер», body «Таймер на N мин завершён». SUPERSEDED by S16 (2026-12-06).
 2026-11-25 – The countdown end is noticed by a one-shot `SetTimer` (id 2) set for the exact remaining time, not only by the 1 s poll; stale fires are harmless (stage 5, Q4 b).
 2026-11-26 – SUPERSEDED (D3DKMT, 2026-11-26) GPU (stage 6, Q1): NVML through the `nvml-wrapper` crate, as in the spec.
 2026-11-26 – SUPERSEDED (D3DKMT, 2026-11-26) GPU (stage 6, Q3): `nvml.dll` is loaded only by full path (System32 via `GetSystemDirectoryW`, then `%ProgramFiles%\NVIDIA Corporation\NVSMI`) with `Nvml::builder().lib_path`, never the bare name; `main` calls `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`.
-2026-11-26 – GPU (stage 6, Q2): no «GPU» menu checkbox; the icon is visible whenever the GPU source works.
+2026-11-26 – GPU (stage 6, Q2): no «GPU» menu checkbox; the icon is visible whenever the GPU source works. SUPERSEDED by S16 (2026-12-06).
 2026-11-26 – GPU (stage 6, Q4): tooltip «GPU: N °C» / «GPU: –».
 2026-11-26 – GPU read every 2 s (`GPU_INTERVAL`), first re-init right after the first failed read, then at most once per 60 s (`GPU_RETRY`), reads continue in between; any read error shows «–» and is logged only when a failure streak starts; both are `const` in `src/sources/gpu.rs` until config at stage 8 – FR-6 AC2/AC3, Q5.
 2026-11-26 – GPU (stage 6) replaces NVML with D3DKMT adapter perf data (`D3DKMTEnumAdapters2` + `D3DKMTQueryAdapterInfo(KMTQAITYPE_ADAPTERPERFDATA)`, `windows` feature `Wdk_Graphics_Direct3D`): `nvml.dll` cost ~19 MB Private Bytes (21 MB vs limit 10 MB). `nvml-wrapper`, `Error::Nvml` and `SetDefaultDllDirectories` are removed; user approved.
@@ -46,7 +46,7 @@ One line each: date – decision – reason.
 2026-11-26 – Icon colours (Q1, S7-T5) are 0xRRGGBB for the ARGB DIB, not `COLORREF`; the earlier `COLORREF` wording is superseded (a `COLORREF` would swap R and B).
 2026-11-26 – Mouse (stage 7): `Lost` while the icon is still hidden shows it as «–» (tooltip «Мышь: –»), because the dongle was opened, so it exists; only `Absent` keeps the icon hidden. After `Absent` a failure right after a successful reopen stays quiet (no `Lost`, no log) by design.
 2026-11-26 – Config (stage 8, Q0): `serde`, `toml`, `windows-registry` approved; stop and ask if Private Bytes rise by 0.5 MB or more.
-2026-11-26 – Config (stage 8, Q1): menu checkboxes only for CPU and RAM; GPU, mouse, timer have none (SPEC §3 updated); S8-T6 dropped.
+2026-11-26 – Config (stage 8, Q1): menu checkboxes only for CPU and RAM; GPU, mouse, timer have none (SPEC §3 updated); S8-T6 dropped. SUPERSEDED by S16 (2026-12-06).
 2026-11-26 – Config (stage 8, Q2): `gpu_interval_s` (2, 1-60) and `mouse_interval_s` (60, 10-600) live in config.toml; out of range is clamped with one WARN line; colours and `GPU_RETRY` stay in code.
 2026-11-26 – Autostart (stage 8, Q4/Q5): enabled = HKCU Run value, unquoted, equals the current exe path case-insensitively; menu text «Автозапуск».
 2026-11-26 – Config (stage 8): clamp bounds are consts in `config.rs`: poll 500-10000 ms, gpu 1-60 s, mouse 10-600 s, timers 1-999 min, at most 10, empty list -> defaults; wrong-typed value = corrupt file; unknown keys ignored.
@@ -95,3 +95,4 @@ One line each: date – decision – reason.
 2026-12-06 – Logo (S15): README shows the logo and `docs/banner.jpg` (an illustration of the five shape icons, not a screenshot); a real tray screenshot stays an optional manual follow-up.
 2026-12-06 – Cleanup (S15): `tools/render_grids.py` is kept (reference cited by the grid tests); resolved items of `docs/questions.md` are dropped because their outcomes are in SPEC, this file and the task files (shapes: `icon_style`, `[colors.*]`, thresholds; «–» when a value does not fit; size choice `set x k`; no timer accent, no hysteresis).
 2026-12-06 – Menu (S16): the item is «О программе» without an ellipsis (Windows guideline: «…» means more input is needed; About only shows information).
+2026-12-06 – Logo (S15): the manual checks of stage 15 passed (user); README tweaks are deferred to a later docs change; stage 15 is closed.

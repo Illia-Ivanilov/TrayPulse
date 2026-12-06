@@ -143,6 +143,9 @@ mod hex {
 pub struct Icons {
     pub cpu: bool,
     pub ram: bool,
+    pub gpu: bool,
+    pub mouse: bool,
+    pub timer: bool,
 }
 
 impl Default for Config {
@@ -175,6 +178,9 @@ impl Default for Icons {
         Icons {
             cpu: true,
             ram: true,
+            gpu: true,
+            mouse: true,
+            timer: true,
         }
     }
 }
@@ -220,6 +226,10 @@ impl Config {
         self.gpu_scale_min = self.gpu_scale_min.clamp(MIN_TEMP_C, MAX_TEMP_C - 1);
         self.gpu_scale_max = self.gpu_scale_max.clamp(self.gpu_scale_min + 1, MAX_TEMP_C);
         self.stopwatch_ring_min = self.stopwatch_ring_min.clamp(MIN_RING_MIN, MAX_TIMER_MIN);
+        // GPU and mouse may never appear; keep one icon that always can.
+        if !self.icons.cpu && !self.icons.ram && !self.icons.timer {
+            self.icons.timer = true;
+        }
         self
     }
 }
@@ -625,6 +635,9 @@ mod tests {
             icons: Icons {
                 cpu: false,
                 ram: true,
+                gpu: false,
+                mouse: false,
+                timer: true,
             },
             ..Config::default()
         };
@@ -695,5 +708,54 @@ mod tests {
             parse("foo = 1\n[bar]\nx = 2").expect("ok"),
             Config::default()
         );
+    }
+
+    #[test]
+    fn fr_13_ac2_icons_defaults_true() {
+        let i = Config::default().icons;
+        assert!(i.cpu && i.ram && i.gpu && i.mouse && i.timer);
+        let c = parse(
+            "[icons]
+cpu = false",
+        )
+        .expect("ok");
+        assert!(!c.icons.cpu && c.icons.ram && c.icons.gpu && c.icons.mouse && c.icons.timer);
+    }
+
+    #[test]
+    fn fr_13_ac2_icons_round_trip() {
+        let c = Config {
+            icons: Icons {
+                cpu: false,
+                ram: true,
+                gpu: false,
+                mouse: false,
+                timer: true,
+            },
+            ..Config::default()
+        };
+        assert_eq!(parse(&to_toml(&c).expect("ok")).expect("ok"), c);
+    }
+
+    #[test]
+    fn fr_13_ac2_all_always_on_icons_off_keeps_timer() {
+        let dir = temp_dir("fr13-icons");
+        let path = path_in(&dir);
+        fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        fs::write(
+            &path,
+            "[icons]
+cpu = false
+ram = false
+timer = false
+gpu = false",
+        )
+        .expect("write");
+        let mut lines = Vec::new();
+        let c = load(&path, |l, m| lines.push(format!("{l}: {m}")));
+        assert!(c.icons.timer && !c.icons.cpu && !c.icons.ram);
+        assert!(!c.icons.gpu && c.icons.mouse);
+        assert_eq!(lines, ["WARN: settings out of range, values clamped"]);
+        let _ = fs::remove_dir_all(dir);
     }
 }

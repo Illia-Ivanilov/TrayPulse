@@ -16,7 +16,7 @@ mod text;
 mod theme;
 mod tray;
 
-use app::{Event, MenuCommand, Metric, State};
+use app::{Change, Event, MenuCommand, Metric, State};
 use error::Error;
 use sources::gpu;
 use sources::mouse::{self, MouseThread, Update};
@@ -147,43 +147,42 @@ unsafe extern "system" fn wnd_proc(
         }
         Some(Event::ShowMenu { x, y }) => {
             // No state: re-entered during a Shell call; the user can right-click again.
-            let Some((vis, minutes, shapes)) = STATE.with_borrow(|s| {
+            let Some((icons, minutes, style)) = STATE.with_borrow(|s| {
                 s.as_ref().map(|s| {
                     (
-                        Metric::ALL.map(|m| s.slots[m as usize].visible),
+                        s.config.icons,
                         s.config.timer_minutes.clone(),
-                        s.config.icon_style == config::IconStyle::Shapes,
+                        s.config.icon_style,
                     )
                 })
             }) else {
                 return LRESULT(0);
             };
-            let items = app::menu_items(vis, &minutes, autostart::menu_checked(), shapes);
-            let items: Vec<_> = items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
-            match tray::OwnedMenu::new(&items) {
+            // Menu pictures come with S16-T7; until then every entry is text only.
+            let items = app::menu(icons, &minutes, autostart::menu_checked(), style, |_| None);
+            match tray::OwnedMenu::build(&items) {
                 Ok(menu) => tray::show_menu(hwnd, &menu, x, y),
                 Err(e) => log::log("ERROR", &e.to_string()),
             }
             return LRESULT(0);
         }
-        Some(Event::Command(c @ (MenuCommand::ToggleCpu | MenuCommand::ToggleRam))) => {
-            let metric = if c == MenuCommand::ToggleCpu {
-                Metric::Cpu
-            } else {
-                Metric::Ram
-            };
+        Some(Event::Command(MenuCommand::Toggle(metric))) => {
             with_state(|s| {
-                let Some(show) = s.toggle(metric) else { return };
-                if show {
-                    let slot = &s.slots[metric as usize];
-                    if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
-                        log::log("ERROR", &e.to_string());
-                        // Stay hidden, so the remaining icons cannot be hidden into an empty tray.
-                        s.set_visible(metric, false);
-                        return;
+                let Some(change) = s.toggle(metric) else {
+                    return;
+                };
+                match change {
+                    Change::Add => {
+                        let slot = &s.slots[metric as usize];
+                        if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
+                            log::log("ERROR", &e.to_string());
+                            // Stay hidden, so the remaining icons cannot be hidden into an empty tray.
+                            s.set_visible(metric, false);
+                            return;
+                        }
                     }
-                } else {
-                    tray::delete(hwnd, s.slots[metric as usize].id);
+                    Change::Delete => tray::delete(hwnd, s.slots[metric as usize].id),
+                    Change::Quiet => {}
                 }
                 s.save_config();
             });
@@ -199,17 +198,28 @@ unsafe extern "system" fn wnd_proc(
             });
             return LRESULT(0);
         }
-        Some(Event::Command(MenuCommand::ToggleShapes)) => {
+        Some(Event::Command(c @ (MenuCommand::Shapes | MenuCommand::Digits))) => {
+            let next = if c == MenuCommand::Shapes {
+                config::IconStyle::Shapes
+            } else {
+                config::IconStyle::Digits
+            };
             with_state(|s| {
-                let next = match s.config.icon_style {
-                    config::IconStyle::Shapes => config::IconStyle::Digits,
-                    config::IconStyle::Digits => config::IconStyle::Shapes,
-                };
+                // Choosing the active mode: nothing to redraw or save.
+                if s.config.icon_style == next {
+                    return;
+                }
                 match s.set_icon_style(next, |id, icon, tip| tray::modify(hwnd, id, icon, tip)) {
                     Ok(()) => s.save_config(),
                     Err(e) => log::log("ERROR", &e.to_string()),
                 }
             });
+            return LRESULT(0);
+        }
+        Some(Event::Command(MenuCommand::About)) => {
+            // Outside `with_state`: the modal loop keeps dispatching ticks and tray messages.
+            let body = text::about_text(env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_REPOSITORY"));
+            tray::about_box(hwnd, text::ABOUT_CAPTION, &body);
             return LRESULT(0);
         }
         Some(Event::Command(MenuCommand::ToggleAutostart)) => {
