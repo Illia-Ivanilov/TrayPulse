@@ -161,3 +161,5 @@ Risks:
 - Unsigned exe: SmartScreen reputation warnings are expected; code signing is not in scope.
 - The Settings › "Other system tray icons" list shows `FileDescription` and the exe icon, so S9-T2's `TrayPulse` description changes how existing pinned entries are named; pins are per exe path and should survive, check by hand.
 - `strip = true` and `lto = "fat"` do not remove resources; the S9-T2 test runs on the debug exe in CI, so the release exe is checked by hand (Explorer Details).
+
+Status of Q3 and Q4 (2026-12-03): RESOLVED. Q3: Windows 11 only, Windows 10 recorded as unverified. Q4: variant (a), tag v0.1.0 set after the week of use. See `docs/decisions.md`.

@@ -8,15 +8,41 @@ pub const MENU_EXIT: &str = "Выход";
 /// Context menu check items (spec wording).
 pub const MENU_CPU: &str = "CPU";
 pub const MENU_RAM: &str = "RAM";
+pub const MENU_GPU: &str = "GPU";
+pub const MENU_MOUSE: &str = "Мышь";
+pub const MENU_TIMER: &str = "Таймер";
+/// Submenus and radio items (FR-13).
+pub const MENU_ICONS: &str = "Значки";
+pub const MENU_VIEW: &str = "Вид";
+pub const MENU_SHAPES: &str = "Фигуры";
+pub const MENU_DIGITS: &str = "Цифры";
+/// Opens a message box, but the text has no ellipsis (docs/decisions.md).
+pub const MENU_ABOUT: &str = "О программе";
+/// Shown when the tray icon size is below the smallest pixel grid.
+pub const ICON_TOO_SMALL: &str = "Значок меньше 16 пикселей";
 pub const MENU_AUTOSTART: &str = "Автозапуск";
 
 /// Timer items of the context menu.
 pub const MENU_STOPWATCH: &str = "Секундомер";
 pub const MENU_RESET: &str = "Сброс";
 
-/// Menu item that starts a countdown of `minutes`.
+/// Menu item that starts a countdown of `minutes`; it sits inside the «Таймер» submenu (Q-M5).
 pub fn timer_item(minutes: u32) -> String {
-    format!("Таймер {minutes} мин")
+    format!("{minutes} мин")
+}
+
+/// Caption of the «О программе» message box.
+pub const ABOUT_CAPTION: &str = "О программе";
+
+/// Body of the «О программе» message box; the URL is plain text.
+pub fn about_text(version: &str, url: &str) -> String {
+    format!(
+        "TrayPulse {version}
+
+Показывает загрузку CPU и RAM, температуру GPU, заряд мыши и таймер в системном трее.
+
+{url}"
+    )
 }
 
 /// Title of the end-of-countdown notification.
@@ -87,6 +113,33 @@ mod tests {
     use super::*;
     use crate::sources::mem::tenths_of_gb;
 
+    #[test]
+    fn fr_13_ac4_about_text_has_name_version_url() {
+        let t = about_text("0.1.0", "https://example.test/x");
+        assert!(
+            t.contains("TrayPulse") && t.contains("0.1.0") && t.contains("https://example.test/x")
+        );
+        assert!(env!("CARGO_PKG_REPOSITORY").starts_with("https://"));
+        assert!(!env!("CARGO_PKG_VERSION").is_empty());
+    }
+
+    #[test]
+    fn fr_13_ac4_no_browser_launch() {
+        let needle = ["Shell", "Execute"].concat();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![dir];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).expect("read_dir") {
+                let p = e.expect("entry").path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let s = std::fs::read_to_string(&p).expect("read");
+                    assert!(!s.contains(&needle), "{}", p.display());
+                }
+            }
+        }
+    }
     #[test]
     fn fr_5_ac3_timer_tip_fits_sz_tip() {
         assert_eq!(timer_tip(true, false, "1:05"), "Секундомер: 1:05");

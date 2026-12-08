@@ -1,12 +1,4 @@
-# dependencies and build output
-node_modules/
-.next/
-dist/
-build/
-coverage/
-*.tsbuildinfo
-
-# secrets – only .env.example is committed
+# secrets - only .env.example is committed
 .env
 .env.*
 !.env.example
@@ -24,5 +16,12 @@ Thumbs.db
 # rust profile
 target/
 
+# python caches
+__pycache__/
+*.py[cod]
+
 # local research scripts and logs for the mouse dongle (testing only)
 docs/mouse-battery/
+
+# installer build output
+installer/Output/

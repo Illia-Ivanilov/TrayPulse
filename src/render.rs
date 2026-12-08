@@ -1,12 +1,12 @@
-//! Text to icon: pure formatting and sizing plus GDI drawing. Self-contained (only `std` and
-//! `windows`) because it is also compiled into `examples/dump_icons.rs`; no `crate::` imports here.
+//! Text to icon: formatting, the pixel font to ARGB pixels, and the GDI parts that turn pixels
+//! into an `HICON`. Self-contained (only `std`, `windows` and `crate::font`) because it is also
+//! compiled into `examples/dump_icons.rs`, which declares `mod font` too.
 
-use windows::Win32::Foundation::{COLORREF, E_INVALIDARG, RECT};
+use crate::font;
+use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Graphics::Gdi::{
-    ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateCompatibleDC,
-    CreateDIBSection, CreateFontIndirectW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX,
-    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FW_BOLD, GdiFlush, HBITMAP, HDC,
-    HGDIOBJ, LOGFONTW, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
+    DeleteObject, HBITMAP, HGDIOBJ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO};
 use windows::core::Result;
@@ -14,32 +14,8 @@ use windows::core::Result;
 /// Shown when a source has no value. Kept here (not in `text.rs`) so the example can compile this file alone.
 pub const NO_VALUE: &str = "–";
 
-/// Font height as a share of the icon size, in 1/8ths, for one character and for two or more.
-const HEIGHT_EIGHTHS_1: i32 = 7;
-const HEIGHT_EIGHTHS_N: i32 = 6;
-/// With 3 or more characters the glyphs are condensed to `size / WIDTH_DIVISOR` average width.
-const WIDTH_DIVISOR: i32 = 3;
-/// Not user tunables; settings arrive at stage 8.
-const FONT_FACE: &str = "Segoe UI";
-const FONT_WEIGHT: i32 = FW_BOLD.0 as i32;
-
 pub fn format_value(v: Option<u32>) -> String {
     v.map_or_else(|| NO_VALUE.to_string(), |n| n.to_string())
-}
-
-/// Pixel height of the font for `chars` characters in a `size` px icon.
-pub fn font_height(chars: usize, size: i32) -> i32 {
-    let eighths = if chars <= 1 {
-        HEIGHT_EIGHTHS_1
-    } else {
-        HEIGHT_EIGHTHS_N
-    };
-    (size * eighths / 8).clamp(1, size.max(1))
-}
-
-/// `LOGFONTW.lfWidth` for `chars` characters; 0 means the font's default width.
-pub fn font_width(chars: usize, size: i32) -> i32 {
-    if chars >= 3 { size / WIDTH_DIVISOR } else { 0 }
 }
 
 /// Owned `HICON`; destroyed on drop.
@@ -61,41 +37,13 @@ impl Drop for OwnedIcon {
     }
 }
 
-/// Memory DC, deleted on drop.
-struct Dc(HDC);
-impl Drop for Dc {
-    fn drop(&mut self) {
-        // SAFETY: created by us, deleted once, after its selections are restored.
-        unsafe {
-            let _ = DeleteDC(self.0);
-        }
-    }
-}
-
-/// GDI object (bitmap, font), deleted on drop. Must not be selected into a DC at that point.
+/// GDI object (bitmap), deleted on drop.
 struct Gdi(HGDIOBJ);
 impl Drop for Gdi {
     fn drop(&mut self) {
         // SAFETY: owned object, deleted once.
         unsafe {
             let _ = DeleteObject(self.0);
-        }
-    }
-}
-
-/// Selects an object into a DC and restores the previous one on drop.
-struct Selected(HDC, HGDIOBJ);
-impl Selected {
-    fn new(dc: &Dc, obj: &Gdi) -> Selected {
-        // SAFETY: valid DC and object; the previous object is put back in `drop`.
-        Selected(dc.0, unsafe { SelectObject(dc.0, obj.0) })
-    }
-}
-impl Drop for Selected {
-    fn drop(&mut self) {
-        // SAFETY: restores the object that was selected before.
-        unsafe {
-            SelectObject(self.0, self.1);
         }
     }
 }
@@ -120,95 +68,19 @@ fn dib(size: i32) -> Result<(Gdi, *mut u32)> {
     Ok((Gdi(bmp.into()), bits.cast()))
 }
 
-/// ARGB pixels (row-major, `size`x`size`) of `text` in `color` (0xRRGGBB), alpha = brightness.
-#[cfg_attr(not(test), allow(dead_code))]
+/// ARGB pixels (row-major, `size`x`size`) of `text` in `color` (0xRRGGBB) in the pixel font:
+/// a lit pixel is opaque, every other one fully transparent. Sizes below `font::MIN_SIZE` are an error.
 pub fn pixels(text: &str, size: i32, color: u32) -> Result<Vec<u32>> {
-    if size <= 0 {
+    let canvas = u32::try_from(size).map_err(|_| E_INVALIDARG)?;
+    if canvas < font::MIN_SIZE {
         return Err(E_INVALIDARG.into());
     }
-    let chars = text.chars().count();
-    let mut face = [0u16; 32];
-    for (d, s) in face.iter_mut().zip(FONT_FACE.encode_utf16()) {
-        *d = s;
+    let glyphs = font::layout(text, canvas);
+    let mut out = vec![0; (glyphs.size * glyphs.size) as usize];
+    for (x, y) in glyphs.pixels {
+        out[(y * glyphs.size + x) as usize] = 0xFF00_0000 | (color & 0x00FF_FFFF);
     }
-    let logfont = LOGFONTW {
-        lfHeight: -font_height(chars, size),
-        lfWidth: font_width(chars, size),
-        lfWeight: FONT_WEIGHT,
-        lfCharSet: DEFAULT_CHARSET,
-        lfQuality: ANTIALIASED_QUALITY,
-        lfFaceName: face,
-        ..Default::default()
-    };
-    // Locals drop in reverse order: selections are undone before the objects and the DC go.
-    // SAFETY: plain GDI creation; every handle goes into a guard right away.
-    let dc = Dc(unsafe { CreateCompatibleDC(None) });
-    if dc.0.is_invalid() {
-        return Err(windows::core::Error::from_thread());
-    }
-    let (bmp, bits) = dib(size)?;
-    // SAFETY: `logfont` is a valid LOGFONTW.
-    let font = unsafe { CreateFontIndirectW(&logfont) };
-    if font.is_invalid() {
-        return Err(windows::core::Error::from_thread());
-    }
-    let font = Gdi(font.into());
-    let _bmp_sel = Selected::new(&dc, &bmp);
-    let _font_sel = Selected::new(&dc, &font);
-    let n = (size * size) as usize;
-    // SAFETY: the DIB holds `n` u32 pixels and lives until the end of this function.
-    unsafe { std::ptr::write_bytes(bits, 0, n) };
-    let mut wide: Vec<u16> = text.encode_utf16().collect();
-    let mut rect = RECT {
-        left: 0,
-        top: 0,
-        right: size,
-        bottom: size,
-    };
-    // SAFETY: valid DC with our font and bitmap selected; `wide` and `rect` outlive the call.
-    unsafe {
-        SetBkMode(dc.0, TRANSPARENT);
-        SetTextColor(dc.0, COLORREF(0x00FF_FFFF));
-        DrawTextW(
-            dc.0,
-            &mut wide,
-            &mut rect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-        );
-    }
-    // SAFETY: flushes GDI's batch so the DIB bits are final before we read them.
-    unsafe {
-        let _ = GdiFlush();
-    }
-    // SAFETY: as above; white on black, so each channel equals the brightness.
-    let gray: Vec<u32> = unsafe { std::slice::from_raw_parts(bits, n) }
-        .iter()
-        .map(|p| p & 0xFF)
-        .collect();
-    Ok(to_argb(&center_rows(&gray, size as usize), color))
-}
-
-/// Moves the lit rows so the ink is vertically centred: `DrawTextW` centres the line box, which
-/// leaves digits and especially «–» off-centre.
-pub fn center_rows(gray: &[u32], size: usize) -> Vec<u32> {
-    let lit = |r: &usize| gray[r * size..(r + 1) * size].iter().any(|&g| g != 0);
-    let (Some(top), Some(bottom)) = ((0..size).find(lit), (0..size).rfind(lit)) else {
-        return gray.to_vec();
-    };
-    let shift = (size as isize - 1 - top as isize - bottom as isize).div_euclid(2);
-    let mut out = vec![0; gray.len()];
-    for r in top..=bottom {
-        let dst = (r as isize + shift) as usize;
-        out[dst * size..(dst + 1) * size].copy_from_slice(&gray[r * size..(r + 1) * size]);
-    }
-    out
-}
-
-/// Alpha = brightness, RGB = `color` (0xRRGGBB). Straight (non-premultiplied) alpha.
-pub fn to_argb(gray: &[u32], color: u32) -> Vec<u32> {
-    gray.iter()
-        .map(|g| ((g & 0xFF) << 24) | (color & 0x00FF_FFFF))
-        .collect()
+    Ok(out)
 }
 
 /// 1 bpp AND mask, WORD-aligned rows: bit 0 (opaque) where alpha > 0, 1 (transparent) elsewhere.
@@ -224,7 +96,7 @@ pub fn and_mask(argb: &[u32], size: usize) -> Vec<u8> {
 }
 
 /// Opaque composite of icon pixels (straight alpha, 0xAARRGGBB) over the solid colour `bg` (0xRRGGBB).
-#[cfg_attr(not(test), allow(dead_code))] // example only
+#[cfg_attr(not(test), allow(dead_code))] // used only by examples/dump_icons.rs and tests
 pub fn on_background(argb: &[u32], bg: u32) -> Vec<u32> {
     argb.iter()
         .map(|p| {
@@ -239,7 +111,7 @@ pub fn on_background(argb: &[u32], bg: u32) -> Vec<u32> {
 }
 
 /// Nearest-neighbour upscale of a `size`x`size` image by an integer `factor`.
-#[cfg_attr(not(test), allow(dead_code))] // example only
+#[cfg_attr(not(test), allow(dead_code))] // used only by examples/dump_icons.rs and tests
 pub fn scale_nearest(pixels: &[u32], size: usize, factor: usize) -> Vec<u32> {
     let n = size * factor;
     (0..n * n)
@@ -247,16 +119,53 @@ pub fn scale_nearest(pixels: &[u32], size: usize, factor: usize) -> Vec<u32> {
         .collect()
 }
 
+/// Straight-alpha ARGB to premultiplied: each colour channel `c * a / 255`, rounded; alpha kept.
+pub fn premultiply(argb: &[u32]) -> Vec<u32> {
+    argb.iter()
+        .map(|p| {
+            let a = p >> 24;
+            let ch = |shift: u32| (((p >> shift) & 0xFF) * a + 127) / 255;
+            (a << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)
+        })
+        .collect()
+}
+
+/// Owned `HBITMAP` (32 bpp DIB section); deleted on drop. A menu does not own its bitmaps.
+pub struct OwnedBitmap(Gdi);
+
+impl OwnedBitmap {
+    /// Raw handle; still owned by `self`.
+    pub fn handle(&self) -> HBITMAP {
+        HBITMAP((self.0).0.0)
+    }
+}
+
+/// Bitmap for a menu item from straight-alpha ARGB (`size`x`size`): premultiplied, top-down.
+pub fn bitmap_from_pixels(argb: &[u32], size: i32) -> Result<OwnedBitmap> {
+    let n = usize::try_from(size).map_err(|_| E_INVALIDARG)?;
+    if n == 0 || argb.len() != n * n {
+        return Err(E_INVALIDARG.into());
+    }
+    let (bmp, bits) = dib(size)?;
+    let px = premultiply(argb);
+    // SAFETY: the DIB holds `size * size` u32 pixels, `px` has exactly that many.
+    unsafe { std::ptr::copy_nonoverlapping(px.as_ptr(), bits, px.len()) };
+    Ok(OwnedBitmap(bmp))
+}
+
 /// Draws `text` into a `size` px icon in `color` (0xRRGGBB).
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn icon(text: &str, size: i32, color: u32) -> Result<OwnedIcon> {
-    let argb = pixels(text, size, color)?;
+    icon_from_pixels(&pixels(text, size, color)?, size)
+}
+
+/// Icon from ready ARGB pixels (`size`x`size`, straight alpha).
+pub fn icon_from_pixels(argb: &[u32], size: i32) -> Result<OwnedIcon> {
     let (color_bmp, bits) = dib(size)?;
     // SAFETY: the DIB holds `argb.len()` u32 pixels.
     unsafe { std::ptr::copy_nonoverlapping(argb.as_ptr(), bits, argb.len()) };
     // Straight alpha, top-down 32 bpp colour DIB plus an initialised AND mask, as in the
     // "Creating an Alpha Blended Cursor" sample (learn.microsoft.com, menurc/using-cursors).
-    let and = and_mask(&argb, size as usize);
+    let and = and_mask(argb, size as usize);
     // SAFETY: `and` holds `size` rows of WORD-aligned 1 bpp data; CreateBitmap copies it.
     let mask = unsafe { CreateBitmap(size, size, 1, 1, Some(and.as_ptr().cast())) };
     if mask.is_invalid() {
@@ -321,46 +230,35 @@ mod tests {
     }
 
     #[test]
-    fn fr_2_ac2_font_height() {
-        let expected = [
-            ((1, 16), 14),
-            ((2, 16), 12),
-            ((3, 16), 12),
-            ((1, 32), 28),
-            ((2, 32), 24),
-            ((3, 32), 24),
-        ];
-        for ((chars, size), h) in expected {
-            let got = font_height(chars, size);
-            assert_eq!(got, h, "chars={chars} size={size}");
-            assert!((1..=size).contains(&got));
+    fn fr_2_ac2_every_value_fits_every_size() {
+        // «0»…«199» and «–» fit the canvas at every set size and at scaled sizes.
+        let mut texts: Vec<String> = (0..=199).map(|n: u32| n.to_string()).collect();
+        texts.push(NO_VALUE.to_string());
+        for size in [16, 20, 24, 28, 32, 40, 48, 64] {
+            for t in &texts {
+                let px = pixels(t, size, 0xFF_FFFF).expect("pixels");
+                assert_eq!(px.len(), (size * size) as usize);
+                assert!(px.iter().any(|p| p >> 24 != 0), "{t} at {size} is empty");
+            }
         }
-        for size in [16, 32] {
-            assert!(font_height(2, size) <= font_height(1, size));
-            assert!(font_height(3, size) <= font_height(2, size));
-        }
-        for chars in 1..=3 {
-            assert!(font_height(chars, 32) > font_height(chars, 16));
-        }
-        assert_eq!(font_width(2, 16), 0);
-        assert_eq!(font_width(3, 16), 5);
     }
 
     #[test]
-    fn fr_2_ac6_alpha_is_brightness() {
-        let out = to_argb(&[0, 255, 128], 0x0012_3456);
-        assert_eq!(out, [0x0012_3456, 0xFF12_3456, 0x8012_3456]);
+    fn fr_2_ac6_alpha_is_on_or_off() {
+        for (text, size) in [("42", 16), ("100", 16), ("199", 32), ("–", 24)] {
+            let px = pixels(text, size, 0x12_3456).expect("pixels");
+            assert!(
+                px.iter().all(|&p| p == 0 || p == 0xFF12_3456),
+                "{text} at {size}"
+            );
+            assert!(px.iter().any(|&p| p != 0));
+        }
     }
 
     #[test]
-    fn fr_2_ink_centered_vertically() {
-        // 1 lit row at the bottom of 4 rows moves to row 1 (rows 0..4, centre between 1 and 2).
-        let mut g = vec![0; 16];
-        g[12..16].fill(255);
-        let out = center_rows(&g, 4);
-        assert_eq!(out[4..8], [255; 4]);
-        assert!(out[12..16].iter().all(|&v| v == 0));
-        assert_eq!(center_rows(&[0; 16], 4), vec![0; 16]);
+    fn fr_2_ac6_below_the_smallest_set_is_an_error() {
+        assert!(pixels("1", 15, 0xFF_FFFF).is_err());
+        assert!(icon("1", 15, 0xFF_FFFF).is_err());
     }
 
     #[test]
@@ -398,15 +296,6 @@ mod tests {
     }
 
     #[test]
-    fn fr_2_ac6_text_is_drawn() {
-        let _g = lock();
-        let px = pixels("42", 24, 0xFFFFFF).expect("pixels");
-        assert_eq!(px.len(), 24 * 24);
-        assert!(px.iter().any(|p| p >> 24 > 0x80));
-        assert!(px.iter().any(|p| p >> 24 == 0));
-    }
-
-    #[test]
     fn fr_2_ac6_icon_has_requested_size() {
         let _g = lock();
         let icon = icon("42", 24, 0xFFFFFF).expect("icon");
@@ -424,6 +313,63 @@ mod tests {
             assert!(n > 0);
             assert_eq!((bm.bmWidth, bm.bmHeight), (24, 24));
         }
+    }
+
+    #[test]
+    fn fr_13_ac3_premultiply() {
+        let out = premultiply(&[0x00FF_FFFF, 0xFF12_3456, 0x80FF_8040, 0x01FF_FFFF]);
+        assert_eq!(out[0], 0);
+        assert_eq!(out[1], 0xFF12_3456);
+        assert_eq!(out[2], 0x8080_4020);
+        for (p, q) in out.iter().zip([0, 0xFF12_3456, 0x80FF_8040, 0x01FF_FFFF]) {
+            let a = p >> 24;
+            assert_eq!(a, q >> 24);
+            assert!([16, 8, 0].iter().all(|s| (p >> s) & 0xFF <= a));
+        }
+    }
+
+    #[test]
+    fn fr_13_ac3_bitmap_is_32bpp_dib_section() {
+        use windows::Win32::Graphics::Gdi::DIBSECTION;
+        let _g = lock();
+        let src: Vec<u32> = (0..16 * 16)
+            .map(|i| (i % 256) << 24 | 0x00FF_8040)
+            .collect();
+        let bmp = bitmap_from_pixels(&src, 16).expect("bitmap");
+        let mut ds = DIBSECTION::default();
+        // SAFETY: valid handle and out pointer of the size passed.
+        let n = unsafe {
+            GetObjectW(
+                bmp.handle().into(),
+                size_of::<DIBSECTION>() as i32,
+                Some((&mut ds as *mut DIBSECTION).cast()),
+            )
+        };
+        assert_eq!(n, size_of::<DIBSECTION>() as i32);
+        let b = ds.dsBm;
+        assert_eq!((b.bmBitsPixel, b.bmWidth, b.bmHeight), (32, 16, 16));
+        // GetObject reports biHeight positive even for a top-down DIB, so the sign cannot be read
+        // back; the pixel comparison below pins the row order in memory instead.
+        // SAFETY: the DIB section owns `16 * 16` u32 pixels at `bmBits`.
+        let got = unsafe { std::slice::from_raw_parts(b.bmBits.cast::<u32>(), 256) };
+        assert_eq!(got, premultiply(&src));
+        assert!(bitmap_from_pixels(&src, 15).is_err());
+    }
+
+    #[test]
+    fn fr_13_ac3_no_gdi_leak_over_10000_bitmaps() {
+        let _g = lock();
+        let count = || {
+            // SAFETY: the current-process pseudo-handle is always valid.
+            unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) }
+        };
+        let px = vec![0x80FF_FFFF; 16 * 16];
+        drop(bitmap_from_pixels(&px, 16).expect("warm-up"));
+        let before = count();
+        for _ in 0..10_000 {
+            drop(bitmap_from_pixels(&px, 16).expect("bitmap"));
+        }
+        assert_eq!(count(), before);
     }
 
     #[test]

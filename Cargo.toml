@@ -1,7 +1,8 @@
 [package]
 name = "traypulse"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
+repository = "https://github.com/Illia-Ivanilov/TrayPulse"
 
 [dependencies]
 serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }

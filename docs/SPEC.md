@@ -12,7 +12,7 @@ Success criteria (checked at every stage, see NFR):
 
 - Private Bytes ≤ 10 MB after one hour of work.
 - CPU < 0.5% on average at idle.
-- Runs without admin rights and drivers, installs by copying one exe.
+- Runs without admin rights and drivers; installs by copying one exe or, from release 0.2, with a per-user installer.
 - Only official APIs, so Windows updates do not break it.
 
 The MVP is a program the author uses every day. Everything after MVP is added only after it has run for a week without failures.
@@ -28,9 +28,17 @@ One role: the person who runs the program on their own PC. No accounts, no netwo
 - Four icons: CPU load (%), RAM used (%), GPU temperature (°C), battery of the Hellyberry HM47 Pro mouse through its dongle (%).
 - GPU: temperature from D3DKMT adapter perf data (any vendor whose driver reports it; verified on NVIDIA).
 - Timer and stopwatch: one separate icon, time chosen from the menu, Windows notification at the end.
-- Menu: toggle CPU and RAM icons, autostart, exit.
+- Menu (FR-13): «Значки ▸» (CPU, RAM, GPU, Мышь, Таймер), «Вид ▸» (radio «Фигуры» / «Цифры»), «Таймер ▸», autostart, «О программе», exit.
 - Settings in one file under `%APPDATA%`; autostart via the current user's `Run` registry key.
-- One exe, no installer, no VC++ Redistributable (static CRT).
+- One exe, no VC++ Redistributable (static CRT); the installer of stage 17 only copies that exe.
+
+**After 0.1, approved** (requested by the user, 2026-12-03 and 2026-12-06)
+
+- Stage 14: status colours on the icons (FR-11).
+- Stage 15: logo and project cleanup (FR-12).
+- Stage 16: structured context menu with icons and «О программе» (FR-13).
+- Stage 17: per-user installer built with Inno Setup (FR-14).
+- Stage 18: release 0.2 (FR-15).
 
 **After MVP** (do not implement)
 
@@ -39,7 +47,7 @@ One role: the person who runs the program on their own PC. No accounts, no netwo
 3. Stage 12: MSIX package, Microsoft Store and winget, `cargo-deny` before publishing.
 4. Stage 13: taskbar overlay, only if users ask.
 
-**Out of scope**: taskbar overlay, CPU temperature and PawnIO, Logitech/Razer dongles, network, graphs, settings window, multiple UI languages, Microsoft Store, AMD GPU.
+**Out of scope**: a custom-drawn (owner-drawn or own-window) menu and a dark context menu (no official API for the standard menu, see FR-13), code signing (costs money, SmartScreen stays), MSI, taskbar overlay, CPU temperature and PawnIO, Logitech/Razer dongles, network, graphs, settings window, multiple app UI languages (the app stays Russian; only the installer has Russian, English and Ukrainian, FR-14), Microsoft Store, AMD GPU.
 
 ## 4. Functional requirements
 
@@ -68,13 +76,18 @@ Also at this stage: RAII wrappers with `Drop` for `HICON`, `HMENU` and the mutex
 
 Acceptance criteria:
 - AC1: `format_value(None)` returns «–»; numbers are formatted without units (units live in the tooltip). Tested for 0, 7, 42, 99, 100, `None`.
-- AC2: `font_height(chars, size)` is a pure function, tested for 1, 2, 3 characters at 16 and 32 px.
+- AC2: `font::layout(text, size)` is a pure function over the pixel font (`src/font.rs`): digits `0`–`9`, «–», a narrow «1» for the first character of a three-character string; sets for 16, 20, 24, 28, 32 px, other sizes use the largest `set × k` that fits (k a whole number, ties k = 1), centred. Tested: every value «0»…«199» and «–» fits every size (so «100» and «199» are not clipped), centring is deterministic, sizes below 16 are an error.
 - AC3: given an icon is created and destroyed 10 000 times, then `GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS)` is the same before and after (test, also in CI on Windows).
-- AC4: given `cargo run --example dump_icons`, then PNG files for «7», «42», «100», «–» at 16, 24, 32 px, on a dark and a light background, each with a x8 nearest-neighbour copy, are written to `target/icons/`.
+- AC4: given `cargo run --example dump_icons`, then PNG files for «7», «42», «100», «–» at 16, 24, 32 px, on a dark and a light background, each with a x8 nearest-neighbour copy, plus a font sheet per set (16, 20, 24, 28, 32 px) and a layout table («199» width and margins), are written to `target/icons/`.
 - AC5: icon size comes from `GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem())` and is redrawn on `TaskbarCreated`, `WM_DISPLAYCHANGE`, `WM_SETTINGCHANGE`.
-- AC6: text is drawn with GDI, `ANTIALIASED_QUALITY` (not ClearType), alpha per pixel = brightness, then `CreateIconIndirect`; DC, bitmaps and font are released; the old `HICON` is destroyed only after `NIM_MODIFY` with the new one.
+- AC6: text is drawn with the pixel font, no anti-aliasing: a lit pixel is the text colour with alpha 255, every other pixel alpha 0 (tested); the 32-bit DIB goes through `CreateIconIndirect`; bitmaps are released; the old `HICON` is destroyed only after `NIM_MODIFY` with the new one. A value that does not fit shows «–» on the icon (the real value stays in the tooltip); debug builds assert, release builds do not panic.
 - AC7: text colour follows `SystemUsesLightTheme` (0 = dark panel, white text; missing value = white), re-read on `WM_SETTINGCHANGE` with `ImmersiveColorSet`. This value is widely used but undocumented.
 - AC8 (manual): «7», «42», «100», «–» are readable at 100%, 150%, 200% in light and dark themes; a theme switch recolours icons without restart; the «100» question is resolved and written to `docs/decisions.md`.
+- AC9: config key `icon_style = "shapes" | "digits"`, default `shapes`; an unknown value gives the default and one WARN log line; the radio items «Фигуры» / «Цифры» in the «Вид» submenu switch the mode and redraws every icon at once, without restart. `digits` is the pixel font of AC2/AC6.
+- AC10: `grids::render` (pure, `std` only, no PNG) draws the metric icons from the pixel grids of `assets/icons/TrayPulse grids PRO.txt` (the art source of truth, embedded with `include_str!`, never edited by the code), parsed once in `State::new`; a parse error (unknown section or symbol, wrong row count or length, A/B mismatch, missing grid, duplicate section) fails start-up with `Error::Grid { line, reason }`. Grids exist at 16, 20, 24 and 32 px for CPU, RAM, GPU thermometer, mouse, charging mouse and timer. Grid A holds the outline symbols (`#` alpha 255, `+` 168, `:` 84, `=` 140, `-` 128, `o` inside, `z` bolt, `.` empty), grid B the colours (outline digits `1`–`5`, fill letters `n h d g`, `z`, `.`). CPU, RAM, GPU, mouse and charging mouse are Shaded (A + B, the top filled row is `h`); the timer is Flat at every size (A only, one line colour, one fill colour). Fill is by rows from the bottom, per row in steps of 1/3 with the script thresholds (fraction `< 1/6` skip, `< 1/2` one third, `< 5/6` two thirds, else a full row), computed with whole numbers on `level` 0–100; the timer ring fills clockwise from 12 o'clock with the same quantisation over 4x4 sub-samples per cell. The target size `T` is mapped by `fit(T) -> (s, k, margin)`: the grid size `s` in {16, 20, 24, 32} and whole `k` maximise `s·k <= T`, ties go to the larger grid, the grid is scaled by nearest neighbour and centred (an odd margin puts the extra pixel right/bottom); examples: 17–19 -> 16, 28 -> 24 with margin 2, 40 -> 20 x 2, 48 -> 24 x 2, 64 -> 32 x 2. `T < 16` is an error «Значок меньше 16 пикселей» (`Error::Icon`). No digits or letters on the shapes. Tested: the shipped file parses, each corruption gives `Error::Grid`, the `fit` table for 16–64, placement, fill and ring boundaries, determinism.
+- AC11: colours come from the PRO tables of the Dark and Light themes (`theme::GRID_DARK` / `GRID_LIGHT`): each status (green, yellow, red) has its own outline row 1–5 and fill `n h d g`; no data is an empty grey silhouette (grey outline, no fill; the always-filled GPU bulb is gone); the bolt of the charging mouse has its own theme colour and is drawn at any level and status; the timer is blue (`4DA3FF` dark, `1F6FD1` light) and Flat. Status uses the config thresholds: CPU, RAM and GPU the strict rule (`> *_warn` yellow, `> *_crit` red; GPU level is `gpu_scale_min`…`gpu_scale_max`, clamped), the mouse the inclusive one (`<= mouse_warn` yellow, `<= mouse_low` red). A charging mouse is always green and its fill shows the real battery level. The timer level is the remaining share of a countdown and the elapsed share of `stopwatch_ring_min` for the stopwatch (wraps). Optional `[colors.dark]` / `[colors.light]` tables (`ok`, `warn`, `crit`, `timer` as `"#RRGGBB"`; a bad string gives the default) set only the fill `n` of that status; the other eight colours are derived (`h` = n mixed 35 % with white, `d` = n mixed 20 % with black, `g` = n mixed 15 % with white, outline 1–5 = the grey scale mixed 30 % with n); no new keys. Colour mixing rounds half to even. There is no automatic contrast floor: readability (light yellow on the light panel) is judged by hand.
+- AC12: the redraw key of a slot is `grids::step` of its grid (filled row thirds for the shaded icons, `level` for the timer ring) plus the tone, the theme, the size and `charging`: for the shaded icons a level change that moves no pixel does not redraw; the timer redraws at most once per percent. `cargo run --example dump_icons` also writes `target/icons/grids-<s>-{dark,light}.png` and an x8 copy `grids-<s>-{dark,light}-x8.png` for s = 16, 20, 24, 32 (rows CPU, RAM, GPU, mouse, charging mouse, timer Shaded, timer Flat; columns no data, 25, 50, 75, 100) and `grids-placed-{dark,light}[-x8].png` (T = 28, 40, 48); the leak test of AC3 passes for both modes.
+- AC13 (manual): shapes are crisp at 100 %–300 %, readable in both themes, told apart without labels, the mode switches from the menu without restart.
 
 ### FR-3 CPU load (stage 4)
 
@@ -157,13 +170,60 @@ All WinRT lives in one background `std::thread` with `RoInitialize(RO_INIT_MULTI
 - AC5: submenu «Устройство» lists devices; an empty list shows «Нет устройств с данными о заряде».
 - AC6 (manual): level matches "Settings – Bluetooth & devices"; turning the mouse off gives «–», turning it on restores the value within a minute, no crash; the mouse does not drain noticeably faster (otherwise poll less often); Private Bytes with active WinRT ≤ 10 MB.
 
+### FR-11 Status colours (stage 14, after release 0.1)
+
+Digits keep the theme colour while all is fine and change colour when attention is needed. Since stage 3d digits use the same tone and the same status colours as the shape icons (FR-2 AC11), so both modes show the same status for the same value (user decision 2026-12-06, replaces the separate orange/red constants of the first plan). Not in this stage: the Windows accent colour for the timer (undocumented registry value, contrast risk, no meaning), hysteresis, a settings window.
+
+- AC1: the tone comes from `theme::rising` / `theme::falling` with the FR-2 AC11 thresholds: CPU, RAM and GPU are `Warn` above `*_warn`, `Crit` above `*_crit` (strictly greater); the mouse is `Warn` at or below `mouse_warn`, `Crit` at or below `mouse_low` (inclusive). «No value» has no status colour. Tested at, one below and one above every threshold, and for `None`.
+- AC2: defaults `cpu_warn` 90, `cpu_crit` 95, `ram_warn` 60, `ram_crit` 85, `gpu_warn` 80, `gpu_crit` 90, `mouse_warn` 40, `mouse_low` 20; all in `config.toml` with `#[serde(default)]`, clamped (percentages 1–100, temperatures 30–120 °C, `crit` not below `warn`), and a clamped value is logged like the other settings.
+- AC3: the `Warn` and `Crit` digit colours are the status fills `n` of the theme's grid table (`GRID_DARK` / `GRID_LIGHT`: yellow and red), including the `[colors.dark]` / `[colors.light]` overrides of `warn` / `crit`. `Ok`, «no value» and the timer keep the theme colour. There is no automatic contrast test; readability is judged by hand, as for the grids.
+- AC4: charging wins: a charging mouse is green at any level. Priority `Charging` > `Crit` > `Warn` > theme colour.
+- AC5: a digit icon is redrawn only when its text or its digit colour changes (counted in a test with a fake `apply`); a theme change recolours every tone; a failed redraw keeps the old icon as today.
+- AC6 (manual): in digits mode push CPU, RAM, GPU past their thresholds (or lower them in `config.toml`) and let the mouse drop to `mouse_warn` / `mouse_low`: digits turn yellow / red and return to the theme colour when the value drops; the colours are readable on the light and the dark panel and after a theme switch; docking a low mouse turns it green; switching «Фигуры» keeps the same status in both modes.
+
+### FR-12 Logo and cleanup (stage 15, after release 0.1)
+
+The placeholder «TP» icon is replaced by a real logo in the pixel style of the tray icons, so the exe, installer, notifications, README and the GitHub page look like one product.
+
+- AC1: one or more logo candidates, or variants of a concept supplied by the user, are drawn as pixel grids (same format idea as `assets/icons/TrayPulse grids PRO.txt`) and rendered as preview sheets at 16, 20, 24, 32, 48, 64 and 256 px on the dark and the light panel; the user picks one. Nothing else in this stage starts before the choice.
+- AC2: `assets/app.ico` is regenerated from the chosen logo with the sizes 16, 20, 24, 32, 48, 64, 256 (256 as PNG inside the ICO), 32-bit with alpha; a reproducible generator (example or tool) is committed; `tests/fr_9_ico.rs` checks every size is present.
+- AC3: the same logo as PNG for the README header and the GitHub social preview (1280×640) lives in `assets/brand/`; README gets the logo and an illustration of the tray icons (`docs/banner.jpg`); a real screenshot is optional; the broken image TODO is gone.
+- AC4: cleanup: no tracked file is unused (checked by grep for each asset and tool), stale docs are removed or updated, `.gitignore` covers local research files and Python caches; the result is listed in the MR.
+- AC5 (manual): the new icon looks right in Explorer (all view sizes), and the notification, on both themes (the «Параметры – Приложения» entry is checked in FR-14 AC6).
+
+### FR-13 Context menu (stage 16, after release 0.1)
+
+The standard Win32 popup menu stays (`TrackPopupMenu`); no owner-draw, no own window. It follows the Windows menu guidelines: grouped submenus, radio items for mutually exclusive choices, sentence case, an ellipsis for an item that opens a window.
+
+- AC1: structure (texts in `text.rs`): «Значки ▸» CPU, RAM, GPU, Мышь, Таймер (check items); «Вид ▸» «Фигуры», «Цифры» (radio items, `MFT_RADIOCHECK`, replace the «Фигуры» checkbox); «Таймер ▸» the countdown items, «Секундомер», «Сброс»; separator; «Автозапуск» (check); «О программе»; «Выход». Tested: the built menu has this structure, ids and check/radio states.
+- AC2: config `[icons]` gets `gpu`, `mouse`, `timer` (default `true`, `#[serde(default)]`); a hidden GPU or mouse icon is not shown even when data arrives; the last visible icon cannot be hidden (as today). Tested with fakes.
+- AC3: menu icons: «Значки» (CPU grid), «Таймер» (timer grid), «О программе» (logo) and each «Значки» item (its own grid) have a 16 px (scaled for DPI: the size from `GetSystemMetricsForDpi(SM_CXSMICON)`) 32-bit premultiplied-alpha bitmap drawn from the pixel grids or the logo, set with `MENUITEMINFOW.hbmpItem`; bitmaps are created once per DPI/theme and freed on exit or change (GDI leak test). A failed bitmap leaves the item without an icon, never without the item.
+- AC4: «О программе» shows a standard message box (`MessageBoxW`, owner = the hidden window) with the name, the version from `CARGO_PKG_VERSION` and the repository URL as text; no network, no browser launch.
+- AC5 (manual): menu at 100/150/200 %, light and dark panel: icons crisp and readable, radio dot on the active mode, keyboard navigation works, every item does what it says.
+
+### FR-14 Installer (stage 17, after release 0.1)
+
+Inno Setup script `installer/traypulse.iss`, built in CI. Per-user install, no admin rights.
+
+- AC1: `PrivilegesRequired=lowest`, default install dir `{localappdata}\Programs\TrayPulse`, Start menu shortcut, uninstall entry in «Параметры – Приложения» with the logo and version; optional «Запускать TrayPulse автоматически при входе в Windows» task writes the same `HKCU\...\Run\traypulse` value as the menu; the folder page is shown on the first install only (`DisableDirPage=auto`; an upgrade installs into the previously chosen folder); installer UI in Russian, English and Ukrainian (`Russian.isl`, `Default.isl`, `Ukrainian.isl`), picked from the Windows UI language, the language dialog only when none matches (`ShowLanguageDialog=auto`).
+- AC2: style: modern wizard with the logo images (`WizardImageFile`, `WizardSmallImageFile`, from `assets/brand/`) and the product colours; texts short, in each of the three installer languages.
+- AC3: uninstall stops a running TrayPulse first (closes it via its window message or asks the user), removes the exe, the shortcut and the `Run` value; `%APPDATA%\traypulse` (config) and the log stay unless the user confirms «Удалить настройки?» (Yes/No box after uninstall, default «Нет»).
+- AC4: an upgrade over an older version keeps the config and closes the running app before copying.
+- AC5: `release.yml` builds the installer after `cargo build --release` and attaches `TrayPulse-Setup-<version>.exe` next to the portable `traypulse.exe`; the version comes from `Cargo.toml`.
+- AC6 (manual): install, run, upgrade, uninstall on Windows 11 without admin rights (Windows Sandbox); the logo shows in the «Параметры – Приложения» entry; the SmartScreen warning is expected and described in README.
+
+### FR-15 Release 0.2 (stage 18)
+
+- AC1: version 0.2.0 in `Cargo.toml`, CHANGELOG entry, README updated (logo, banner/screenshot, installer, new menu, status colours).
+- AC2 (manual): all manual checks of stages 15–17 ticked; the release exe and installer from CI run in Windows Sandbox; then the user merges `develop` into `main` and tags `v0.2.0`.
+
 ## 5. Data model
 
 No database. Two local files and one registry value:
 
 | Item | Location | Content |
 | --- | --- | --- |
-| Config | `%APPDATA%\traypulse\config.toml` | Visible icons, timer durations, polling tunables |
+| Config | `%APPDATA%\traypulse\config.toml` | Visible icons (`[icons]` cpu, ram; gpu, mouse, timer from stage 16), timer durations, polling tunables, status-colour thresholds, shape icons (`icon_style`, `ram_warn`/`ram_crit`, `mouse_warn`, `gpu_scale_min`/`gpu_scale_max`, `stopwatch_ring_min`, `[colors.dark]`/`[colors.light]`) |
 | Log | `%LOCALAPPDATA%\traypulse\traypulse.log` | Errors, source init failures, ignored values, panics |
 | Autostart | `HKCU\...\Run\traypulse` | Quoted exe path |
 
@@ -201,20 +261,20 @@ Security: no network, no secrets, no elevation (`asInvoker`). DPI awareness PerM
 
 ## 8. Testing levels
 
-- **Unit (`cargo test`)**: pure functions (`format_value`, `font_height`, `usage`, timer state machine, `parse_report4`, config round trip and clamping) and logic with fakes (`GpuTemp`, `MouseSource`, redraw counting in `app.rs`).
+- **Unit (`cargo test`)**: pure functions (`format_value`, `font::layout`, `usage`, timer state machine, `parse_report4`, config round trip and clamping) and logic with fakes (`GpuTemp`, `MouseSource`, redraw counting in `app.rs`).
 - **Integration (`cargo test`, Windows CI)**: GDI leak test (10 000 icons).
 - **Manual**: everything that needs a real taskbar, mouse, GPU or time (icon look, Explorer restart, DPI/theme, real device, notifications, memory over an hour, GDI objects overnight). Collected as "check by hand" lists per stage; agents cannot see the taskbar or a real mouse.
 - **No E2E framework.** Rule for sources: OS calls in a thin wrapper, computation in pure functions that need no hardware.
 
 **MVP is done when**
 
-- [ ] Private Bytes ≤ 10 MB after an hour, CPU at idle < 0.5%
-- [ ] After `taskkill /f /im explorer.exe` and starting Explorer, icons return by themselves
-- [ ] Digits readable at 100%, 150%, 200%, light and dark theme
-- [ ] Mouse battery updates and matches `battery.py`; on the dock the digits are green; when the mouse sleeps or the dongle is unplugged the icon shows «–» and does not crash
-- [ ] If no adapter reports a temperature, the GPU icon is simply hidden
-- [ ] Works on clean Windows 10 and Windows 11 without admin rights
-- [ ] A week of use without crashes or memory growth
+- [x] Private Bytes ≤ 10 MB after an hour, CPU at idle < 0.5%
+- [x] After `taskkill /f /im explorer.exe` and starting Explorer, icons return by themselves
+- [x] Digits readable at 100%, 150%, 200%, light and dark theme
+- [x] Mouse battery updates and matches `battery.py`; on the dock the digits are green; when the mouse sleeps or the dongle is unplugged the icon shows «–» and does not crash
+- [x] If no adapter reports a temperature, the GPU icon is simply hidden
+- [x] Works on clean Windows 11 without admin rights (Windows 10 not verified, see `docs/decisions.md`)
+- [x] A week of use without crashes or memory growth
 
 ## 9. Stages
 
@@ -231,6 +291,13 @@ The `/run-stage` loop starts at stage 2. Stage 1 is manual and already done.
 | 7. Mouse battery through the dongle | FR-7 | Same, plus manual checks of FR-7 |
 | 8. Settings and autostart | FR-8 | Same, plus manual checks of FR-8 |
 | 9. Release 0.1 | FR-9, NFR-1–5 | All "MVP is done when" items ticked |
+| 3c. Shape icons | FR-2 AC9–AC13 | Same, plus manual checks of FR-2 AC13 (after release 0.1, before stage 14) |
+| 3d. Pixel grids | FR-2 AC9–AC13 | Same, plus the manual checks of `docs/tasks/s3d-icon-grids.md` (replaces the vector and picture drawing of 3c) |
+| 14. Status colours | FR-11 | Same, plus manual checks of FR-11 (after release 0.1) |
+| 15. Logo and cleanup | FR-12 | Same, plus manual checks of FR-12 |
+| 16. Context menu | FR-13 | Same, plus GDI leak test and manual checks of FR-13 |
+| 17. Installer | FR-14 | Same, plus manual checks of FR-14 |
+| 18. Release 0.2 | FR-15 | All manual checks of stages 15–17 ticked, `v0.2.0` tagged |
 | 10–13 | After MVP (stage 10 includes Bluetooth LE battery, FR-10) | Not planned now |
 
 A stage is done when the check command is green, CI is green and the manual checks passed.

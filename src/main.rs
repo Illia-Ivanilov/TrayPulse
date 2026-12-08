@@ -4,14 +4,17 @@ mod app;
 mod autostart;
 mod config;
 mod error;
+mod font;
+mod grids;
 mod log;
+mod logo;
 mod render;
 mod sources;
 mod text;
 mod theme;
 mod tray;
 
-use app::{Event, MenuCommand, Metric, State};
+use app::{Change, Event, MenuArt, MenuCommand, Metric, State};
 use error::Error;
 use sources::gpu;
 use sources::mouse::{self, MouseThread, Update};
@@ -28,6 +31,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
+/// Class of the hidden window; the installer finds the running app by it (`installer/traypulse.iss`).
+const WINDOW_CLASS: PCWSTR = w!("traypulse-window");
 const SINGLE_INSTANCE_NAME: &str = r"Local\traypulse-single-instance";
 
 thread_local! {
@@ -142,42 +147,47 @@ unsafe extern "system" fn wnd_proc(
         }
         Some(Event::ShowMenu { x, y }) => {
             // No state: re-entered during a Shell call; the user can right-click again.
-            let Some((vis, minutes)) = STATE.with_borrow(|s| {
-                s.as_ref().map(|s| {
+            // The bitmaps stay in the state's cache; the menu only borrows the handles.
+            let Some((icons, minutes, style, art)) = STATE.with_borrow_mut(|s| {
+                s.as_mut().map(|s| {
+                    let art = s.menu_icons();
+                    let art = MenuArt::ALL.map(|a| art.handle(a));
                     (
-                        Metric::ALL.map(|m| s.slots[m as usize].visible),
+                        s.config.icons,
                         s.config.timer_minutes.clone(),
+                        s.config.icon_style,
+                        art,
                     )
                 })
             }) else {
                 return LRESULT(0);
             };
-            let items = app::menu_items(vis, &minutes, autostart::menu_checked());
-            let items: Vec<_> = items.iter().map(|(i, t, c)| (*i, t.as_str(), *c)).collect();
-            match tray::OwnedMenu::new(&items) {
+            let items = app::menu(icons, &minutes, autostart::menu_checked(), style, |a| {
+                art[a as usize]
+            });
+            match tray::OwnedMenu::build(&items) {
                 Ok(menu) => tray::show_menu(hwnd, &menu, x, y),
                 Err(e) => log::log("ERROR", &e.to_string()),
             }
             return LRESULT(0);
         }
-        Some(Event::Command(c @ (MenuCommand::ToggleCpu | MenuCommand::ToggleRam))) => {
-            let metric = if c == MenuCommand::ToggleCpu {
-                Metric::Cpu
-            } else {
-                Metric::Ram
-            };
+        Some(Event::Command(MenuCommand::Toggle(metric))) => {
             with_state(|s| {
-                let Some(show) = s.toggle(metric) else { return };
-                if show {
-                    let slot = &s.slots[metric as usize];
-                    if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
-                        log::log("ERROR", &e.to_string());
-                        // Stay hidden, so the remaining icons cannot be hidden into an empty tray.
-                        s.set_visible(metric, false);
-                        return;
+                let Some(change) = s.toggle(metric) else {
+                    return;
+                };
+                match change {
+                    Change::Add => {
+                        let slot = &s.slots[metric as usize];
+                        if let Err(e) = tray::add(hwnd, slot.id, &slot.icon, &slot.tip) {
+                            log::log("ERROR", &e.to_string());
+                            // Stay hidden, so the remaining icons cannot be hidden into an empty tray.
+                            s.set_visible(metric, false);
+                            return;
+                        }
                     }
-                } else {
-                    tray::delete(hwnd, s.slots[metric as usize].id);
+                    Change::Delete => tray::delete(hwnd, s.slots[metric as usize].id),
+                    Change::Quiet => {}
                 }
                 s.save_config();
             });
@@ -191,6 +201,30 @@ unsafe extern "system" fn wnd_proc(
                 s.refresh_timer(hwnd);
                 arm_end_timer(s, hwnd);
             });
+            return LRESULT(0);
+        }
+        Some(Event::Command(c @ (MenuCommand::Shapes | MenuCommand::Digits))) => {
+            let next = if c == MenuCommand::Shapes {
+                config::IconStyle::Shapes
+            } else {
+                config::IconStyle::Digits
+            };
+            with_state(|s| {
+                // Choosing the active mode: nothing to redraw or save.
+                if s.config.icon_style == next {
+                    return;
+                }
+                match s.set_icon_style(next, |id, icon, tip| tray::modify(hwnd, id, icon, tip)) {
+                    Ok(()) => s.save_config(),
+                    Err(e) => log::log("ERROR", &e.to_string()),
+                }
+            });
+            return LRESULT(0);
+        }
+        Some(Event::Command(MenuCommand::About)) => {
+            // Outside `with_state`: the modal loop keeps dispatching ticks and tray messages.
+            let body = text::about_text(env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_REPOSITORY"));
+            tray::about_box(hwnd, text::ABOUT_CAPTION, &body);
             return LRESULT(0);
         }
         Some(Event::Command(MenuCommand::ToggleAutostart)) => {
@@ -255,7 +289,7 @@ fn create_window() -> Result<HWND, Error> {
         let class = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
             hInstance: instance,
-            lpszClassName: w!("traypulse-window"),
+            lpszClassName: WINDOW_CLASS,
             ..Default::default()
         };
         if RegisterClassW(&class) == 0 {
@@ -371,6 +405,15 @@ mod tests {
         let first = SingleInstance::acquire(&n).expect("acquire");
         assert!(first.is_some());
         assert!(SingleInstance::acquire(&n).expect("acquire").is_none());
+    }
+
+    #[test]
+    fn fr_14_ac3_iss_matches_mutex_and_window_class() {
+        let iss = include_str!("../installer/traypulse.iss");
+        // SAFETY: WINDOW_CLASS is a static NUL-terminated wide string.
+        let class = unsafe { WINDOW_CLASS.to_string() }.expect("utf16");
+        assert!(iss.contains(SINGLE_INSTANCE_NAME));
+        assert!(iss.contains(&class));
     }
 
     #[test]
