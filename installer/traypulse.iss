@@ -42,6 +42,7 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [CustomMessages]
 AutostartTask=Запускать при входе в Windows
+RemoveSettings=Удалить настройки TrayPulse (конфигурацию и журнал)?
 
 [Files]
 Source: "{#ExeDir}\traypulse.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -58,3 +59,73 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\traypulse.exe"; Description: "{cm:LaunchProgram,TrayPulse}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+const
+  // Same names as src/main.rs and src/autostart.rs (tested).
+  MutexName = 'Local\traypulse-single-instance';
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  RunValueName = 'traypulse';
+  WmClose = 16;
+  WaitStepMs = 100;
+  WaitSteps = 50; // 5 s in total
+
+// Asks a running TrayPulse to close: WM_CLOSE takes the same path as the menu item "Выход"
+// (icons removed, config already saved). Waits until its single-instance mutex is gone.
+procedure CloseTrayPulse;
+var
+  Wnd: HWND;
+  I: Integer;
+begin
+  Wnd := FindWindowByClassName('{#WindowClass}');
+  if Wnd = 0 then
+    Exit;
+  PostMessage(Wnd, WmClose, 0, 0);
+  for I := 1 to WaitSteps do
+  begin
+    if not CheckForMutexes(MutexName) then
+      Exit;
+    Sleep(WaitStepMs);
+  end;
+  // Still running: AppMutex (setup) or the uninstaller's own check asks the user.
+end;
+
+function InitializeSetup: Boolean;
+begin
+  CloseTrayPulse;
+  Result := True;
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  CloseTrayPulse;
+  Result := True;
+end;
+
+// Same rule as points_to in src/autostart.rs: unquoted value equals the exe, case-insensitive.
+function RunValuePointsToApp: Boolean;
+var
+  Value: String;
+begin
+  Result := RegQueryStringValue(HKCU, RunKey, RunValueName, Value) and
+    (CompareText(RemoveQuotes(Trim(Value)), ExpandConstant('{app}\traypulse.exe')) = 0);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    // Also removes the value written by the app menu (the installer did not log it);
+    // a value that points to a portable copy elsewhere stays.
+    if RunValuePointsToApp then
+      RegDeleteValue(HKCU, RunKey, RunValueName);
+  end
+  else if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
+  begin
+    if MsgBox(CustomMessage('RemoveSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    begin
+      DelTree(ExpandConstant('{userappdata}\traypulse'), True, True, True);
+      DelTree(ExpandConstant('{localappdata}\traypulse'), True, True, True);
+    end;
+  end;
+end;

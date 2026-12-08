@@ -70,3 +70,30 @@ fn fr_14_ac5_no_hardcoded_version() {
         .expect("package version");
     assert!(!s.contains(version), "the script hardcodes {version}");
 }
+
+#[test]
+fn fr_14_ac3_code_closes_app_and_cleans_up() {
+    let s = iss();
+    let code = &s[s.find("[Code]").expect("[Code] section")..];
+    // closes the running app by its window class and waits on the mutex
+    assert!(code.contains("FindWindowByClassName('{#WindowClass}')"));
+    assert!(code.contains("PostMessage(Wnd, WmClose,") && code.contains("WmClose = 16;"));
+    assert!(code.contains("CheckForMutexes(MutexName)"));
+    for event in ["InitializeSetup", "InitializeUninstall"] {
+        let body = &code[code.find(&format!("function {event}")).expect(event)..];
+        assert!(body[..body.find("end;").expect("end")].contains("CloseTrayPulse;"));
+    }
+    // the Run value is removed at uninstall, only when it points to the installed exe
+    assert!(code.contains("RunValuePointsToApp"));
+    assert!(code.contains("RegDeleteValue(HKCU, RunKey, RunValueName)"));
+    // the settings and the log go only behind the prompt, default "No", never when silent
+    let post = &code[code.find("usPostUninstall").expect("usPostUninstall")..];
+    assert!(post.contains("not UninstallSilent"));
+    let ask = post.find("MsgBox(").expect("prompt");
+    assert!(post.contains("MB_YESNO or MB_DEFBUTTON2"));
+    let del = post.find("DelTree(").expect("DelTree");
+    assert!(ask < del);
+    assert_eq!(post.matches("DelTree(").count(), 2);
+    assert!(post.contains(r"DelTree(ExpandConstant('{userappdata}\traypulse'),"));
+    assert!(post.contains(r"DelTree(ExpandConstant('{localappdata}\traypulse'),"));
+}
