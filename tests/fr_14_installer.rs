@@ -37,10 +37,116 @@ fn fr_14_ac1_per_user_directives() {
         r"compiler:Languages\Russian.isl",
         r"UninstallDisplayIcon={app}\traypulse.exe",
         "WizardStyle=modern dynamic",
+        "DisableDirPage=auto",
     ] {
         assert!(s.contains(d), "missing: {d}");
     }
     assert!(s.contains(r#"Name: "{autoprograms}\TrayPulse""#));
+    // `yes` must not come back; the default (reuse the previous folder) must hold
+    assert_eq!(directive(&s, "DisableDirPage"), "auto");
+    assert!(!s.lines().any(|l| l.starts_with("UsePreviousAppDir=")));
+}
+
+/// Lines of section `name` without the header, blanks and `;` comments.
+fn section<'a>(s: &'a str, name: &str) -> Vec<&'a str> {
+    let rest = &s[s.find(&format!("[{name}]")).expect("section") + name.len() + 2..];
+    let end = rest.find("\n[").unwrap_or(rest.len());
+    rest[..end]
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with(';'))
+        .collect()
+}
+
+#[test]
+fn fr_14_ac1_three_installer_languages() {
+    let s = iss();
+    assert_eq!(
+        section(&s, "Languages"),
+        [
+            r#"Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl""#,
+            r#"Name: "english"; MessagesFile: "compiler:Default.isl""#,
+            r#"Name: "ukrainian"; MessagesFile: "compiler:Languages\Ukrainian.isl""#,
+        ]
+    );
+    assert_eq!(directive(&s, "ShowLanguageDialog"), "auto");
+    assert_eq!(directive(&s, "LanguageDetectionMethod"), "uilanguage");
+}
+
+#[test]
+fn fr_14_ac2_custom_messages_in_all_languages() {
+    use std::collections::BTreeSet;
+    let s = iss();
+    let mut keys: [BTreeSet<&str>; 3] = Default::default();
+    for line in section(&s, "CustomMessages") {
+        let (k, v) = line.split_once('=').expect("key=value");
+        let (lang, key) = k.split_once('.').expect("every key has a language prefix");
+        let i = ["russian", "english", "ukrainian"]
+            .iter()
+            .position(|l| *l == lang)
+            .unwrap_or_else(|| panic!("unknown prefix in {line}"));
+        keys[i].insert(key);
+        if lang == "english" {
+            // Cyrillic only inside the quoted menu item «…»
+            let mut inside = false;
+            for c in v.chars() {
+                match c {
+                    '«' => inside = true,
+                    '»' => inside = false,
+                    c => assert!(
+                        inside || !('\u{400}'..='\u{4FF}').contains(&c),
+                        "Cyrillic in English text: {line}"
+                    ),
+                }
+            }
+        }
+        if lang == "ukrainian" {
+            assert!(
+                v.chars().any(|c| "іїєґ".contains(c)),
+                "Russian pasted as Ukrainian? {line}"
+            );
+        }
+    }
+    assert!(!keys[0].is_empty());
+    assert!(keys[0] == keys[1] && keys[1] == keys[2], "key sets differ");
+    // every used message exists (LaunchProgram is defined by each .isl)
+    let used = s
+        .split("CustomMessage('")
+        .skip(1)
+        .chain(s.split("{cm:").skip(1))
+        .map(|t| t.split(['\'', '}', ',']).next().expect("name"));
+    for name in used {
+        assert!(
+            name == "LaunchProgram" || keys[0].contains(name),
+            "unknown message {name}"
+        );
+    }
+}
+
+#[test]
+fn fr_14_ac1_install_path_only_via_app() {
+    let s = iss();
+    assert_eq!(s.matches(r"Programs\TrayPulse").count(), 1);
+    assert!(s.contains(r"DefaultDirName={localappdata}\Programs\TrayPulse"));
+    for l in s.lines().map(str::trim) {
+        if l.starts_with([';', '#']) || l.starts_with("//") {
+            continue;
+        }
+        for (i, _) in l.match_indices("traypulse.exe") {
+            let before = &l[..i];
+            assert!(
+                before.ends_with(r"{app}\") || before.ends_with(r"{#ExeDir}\"),
+                "exe path not via app: {l}"
+            );
+        }
+        for (i, _) in l.match_indices("{localappdata}") {
+            assert!(
+                l.starts_with("DefaultDirName=")
+                    || l[i..].starts_with(r"{localappdata}\traypulse'"),
+                "unexpected localappdata: {l}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -26,12 +26,15 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DefaultDirName={localappdata}\Programs\TrayPulse
-DisableDirPage=yes
+; Folder page on the first install only; an upgrade reuses the previous folder (UsePreviousAppDir, default yes).
+DisableDirPage=auto
 DisableProgramGroupPage=yes
 UninstallDisplayName=TrayPulse
 UninstallDisplayIcon={app}\traypulse.exe
 SetupIconFile=..\assets\app.ico
 OutputBaseFilename=TrayPulse-Setup-{#AppVersion}
+ShowLanguageDialog=auto
+LanguageDetectionMethod=uilanguage
 WizardStyle=modern dynamic
 WizardImageFile=..\assets\brand\wizard-large-100.png,..\assets\brand\wizard-large-150.png,..\assets\brand\wizard-large-200.png
 WizardSmallImageFile=..\assets\brand\wizard-small-100.png,..\assets\brand\wizard-small-150.png,..\assets\brand\wizard-small-200.png
@@ -42,12 +45,22 @@ WizardImageBackColor=$202020
 CloseApplications=no
 
 [Languages]
+; russian first: the fallback when no language matches and the dialog is off.
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "ukrainian"; MessagesFile: "compiler:Languages\Ukrainian.isl"
 
 [CustomMessages]
-AutostartTask=Запускать при входе в Windows
-StillRunning=Закройте TrayPulse (значок в области уведомлений, меню «Выход») и повторите.
-RemoveSettings=Удалить настройки TrayPulse (конфигурацию и журнал)?
+; The menu item name «Выход» stays Russian in every language: the app UI is Russian only.
+russian.AutostartTask=Запускать при входе в Windows
+english.AutostartTask=Start when signing in to Windows
+ukrainian.AutostartTask=Запускати під час входу у Windows
+russian.StillRunning=Закройте TrayPulse (значок в области уведомлений, меню «Выход») и повторите.
+english.StillRunning=Close TrayPulse (notification area icon, menu item «Выход») and try again.
+ukrainian.StillRunning=Закрийте TrayPulse (значок в області сповіщень, пункт меню «Выход») і спробуйте ще раз.
+russian.RemoveSettings=Удалить настройки TrayPulse (конфигурацию и журнал)?
+english.RemoveSettings=Remove TrayPulse settings (configuration and log)?
+ukrainian.RemoveSettings=Видалити налаштування TrayPulse (конфігурацію та журнал)?
 
 [Files]
 Source: "{#ExeDir}\traypulse.exe"; DestDir: "{app}"; Flags: ignoreversion
