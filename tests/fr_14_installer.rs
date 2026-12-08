@@ -97,3 +97,18 @@ fn fr_14_ac3_code_closes_app_and_cleans_up() {
     assert!(post.contains(r"DelTree(ExpandConstant('{userappdata}\traypulse'),"));
     assert!(post.contains(r"DelTree(ExpandConstant('{localappdata}\traypulse'),"));
 }
+
+#[test]
+fn fr_14_ac5_release_attaches_installer() {
+    let rel = std::fs::read_to_string(format!("{ROOT}/.github/workflows/release.yml"))
+        .expect("read release.yml");
+    let build = rel.find("cargo build --release").expect("release build");
+    let iscc = rel.find("ISCC.exe").expect("iscc step");
+    assert!(build < iscc, "the installer is built after the release exe");
+    assert!(rel.contains("/DAppVersion=$v") && rel.contains("cargo metadata"));
+    let upload = &rel[rel.find("gh release create").expect("gh release create")..];
+    assert!(upload.contains("target/release/traypulse.exe"));
+    assert!(upload.contains("TrayPulse-Setup-"));
+    let ci = std::fs::read_to_string(format!("{ROOT}/.github/workflows/ci.yml")).expect("ci.yml");
+    assert!(ci.contains("contents: read") && !ci.contains("contents: write"));
+}
