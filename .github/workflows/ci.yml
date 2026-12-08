@@ -17,3 +17,10 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # Compile check of the installer script (FR-14); the debug exe exists after cargo test.
+      - run: choco install innosetup --version 6.6.1 -y --no-progress
+      - name: Compile installer
+        run: |
+          $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" "/DExeDir=..\target\debug" installer\traypulse.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
