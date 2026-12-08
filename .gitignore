@@ -22,3 +22,6 @@ __pycache__/
 
 # local research scripts and logs for the mouse dongle (testing only)
 docs/mouse-battery/
+
+# installer build output
+installer/Output/

@@ -31,6 +31,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
+/// Class of the hidden window; the installer finds the running app by it (`installer/traypulse.iss`).
+const WINDOW_CLASS: PCWSTR = w!("traypulse-window");
 const SINGLE_INSTANCE_NAME: &str = r"Local\traypulse-single-instance";
 
 thread_local! {
@@ -287,7 +289,7 @@ fn create_window() -> Result<HWND, Error> {
         let class = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
             hInstance: instance,
-            lpszClassName: w!("traypulse-window"),
+            lpszClassName: WINDOW_CLASS,
             ..Default::default()
         };
         if RegisterClassW(&class) == 0 {
@@ -403,6 +405,15 @@ mod tests {
         let first = SingleInstance::acquire(&n).expect("acquire");
         assert!(first.is_some());
         assert!(SingleInstance::acquire(&n).expect("acquire").is_none());
+    }
+
+    #[test]
+    fn fr_14_ac3_iss_matches_mutex_and_window_class() {
+        let iss = include_str!("../installer/traypulse.iss");
+        // SAFETY: WINDOW_CLASS is a static NUL-terminated wide string.
+        let class = unsafe { WINDOW_CLASS.to_string() }.expect("utf16");
+        assert!(iss.contains(SINGLE_INSTANCE_NAME));
+        assert!(iss.contains(&class));
     }
 
     #[test]

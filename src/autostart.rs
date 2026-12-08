@@ -120,6 +120,16 @@ mod tests {
         run_value(Path::new(exe)).expect("utf8")
     }
 
+    #[test]
+    fn fr_14_ac1_iss_run_value_matches_autostart() {
+        let iss = include_str!("../installer/traypulse.iss");
+        assert!(iss.contains(RUN_KEY));
+        assert!(iss.contains(&format!("ValueName: \"{RUN_VALUE}\"")));
+        // same format as `run_value`: the quoted exe path
+        let data = rv(r"{app}\traypulse.exe").replace('"', "\"\"");
+        assert!(iss.contains(&format!("ValueData: \"{data}\"")), "{data}");
+    }
+
     #[derive(Default)]
     struct Fake(RefCell<Option<String>>);
 

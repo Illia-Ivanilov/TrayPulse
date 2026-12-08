@@ -47,7 +47,7 @@ One role: the person who runs the program on their own PC. No accounts, no netwo
 3. Stage 12: MSIX package, Microsoft Store and winget, `cargo-deny` before publishing.
 4. Stage 13: taskbar overlay, only if users ask.
 
-**Out of scope**: a custom-drawn (owner-drawn or own-window) menu and a dark context menu (no official API for the standard menu, see FR-13), code signing (costs money, SmartScreen stays), MSI, taskbar overlay, CPU temperature and PawnIO, Logitech/Razer dongles, network, graphs, settings window, multiple UI languages, Microsoft Store, AMD GPU.
+**Out of scope**: a custom-drawn (owner-drawn or own-window) menu and a dark context menu (no official API for the standard menu, see FR-13), code signing (costs money, SmartScreen stays), MSI, taskbar overlay, CPU temperature and PawnIO, Logitech/Razer dongles, network, graphs, settings window, multiple app UI languages (the app stays Russian; only the installer has Russian, English and Ukrainian, FR-14), Microsoft Store, AMD GPU.
 
 ## 4. Functional requirements
 
@@ -205,9 +205,9 @@ The standard Win32 popup menu stays (`TrackPopupMenu`); no owner-draw, no own wi
 
 Inno Setup script `installer/traypulse.iss`, built in CI. Per-user install, no admin rights.
 
-- AC1: `PrivilegesRequired=lowest`, install dir `{localappdata}\Programs\TrayPulse`, Start menu shortcut, uninstall entry in «Параметры – Приложения» with the logo and version; optional «Запускать при входе в Windows» task writes the same `HKCU\...\Run\traypulse` value as the menu; Russian UI (`Russian.isl`).
-- AC2: style: modern wizard with the logo images (`WizardImageFile`, `WizardSmallImageFile`, from `assets/brand/`) and the product colours; texts short and Russian.
-- AC3: uninstall stops a running TrayPulse first (closes it via its window message or asks the user), removes the exe, the shortcut and the `Run` value; `%APPDATA%\traypulse` (config) and the log stay unless the user ticks «Удалить настройки».
+- AC1: `PrivilegesRequired=lowest`, default install dir `{localappdata}\Programs\TrayPulse`, Start menu shortcut, uninstall entry in «Параметры – Приложения» with the logo and version; optional «Запускать TrayPulse автоматически при входе в Windows» task writes the same `HKCU\...\Run\traypulse` value as the menu; the folder page is shown on the first install only (`DisableDirPage=auto`; an upgrade installs into the previously chosen folder); installer UI in Russian, English and Ukrainian (`Russian.isl`, `Default.isl`, `Ukrainian.isl`), picked from the Windows UI language, the language dialog only when none matches (`ShowLanguageDialog=auto`).
+- AC2: style: modern wizard with the logo images (`WizardImageFile`, `WizardSmallImageFile`, from `assets/brand/`) and the product colours; texts short, in each of the three installer languages.
+- AC3: uninstall stops a running TrayPulse first (closes it via its window message or asks the user), removes the exe, the shortcut and the `Run` value; `%APPDATA%\traypulse` (config) and the log stay unless the user confirms «Удалить настройки?» (Yes/No box after uninstall, default «Нет»).
 - AC4: an upgrade over an older version keeps the config and closes the running app before copying.
 - AC5: `release.yml` builds the installer after `cargo build --release` and attaches `TrayPulse-Setup-<version>.exe` next to the portable `traypulse.exe`; the version comes from `Cargo.toml`.
 - AC6 (manual): install, run, upgrade, uninstall on Windows 11 without admin rights (Windows Sandbox); the logo shows in the «Параметры – Приложения» entry; the SmartScreen warning is expected and described in README.
