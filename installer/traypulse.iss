@@ -1,5 +1,5 @@
 ﻿; TrayPulse per-user installer (FR-14). Build:
-;   iscc /DAppVersion=<Cargo.toml version> /DExeDir=<folder with traypulse.exe> installer\traypulse.iss
+;   iscc /DAppVersion=<Cargo.toml version> /DExeDir=<folder with traypulse.exe> /DAppUrl=<repository URL> installer\traypulse.iss
 ; Needs Inno Setup 6.6 or newer (WizardStyle "modern dynamic"). This file is UTF-8 with BOM.
 
 #ifndef AppVersion
@@ -9,6 +9,10 @@
   #error ExeDir is not defined: pass /DExeDir=<folder with traypulse.exe>
 #endif
 
+#ifndef AppUrl
+  #error AppUrl is not defined: pass /DAppUrl=<repository from Cargo.toml>
+#endif
+
 ; Must match WINDOW_CLASS and SINGLE_INSTANCE_NAME in src/main.rs (tested).
 #define WindowClass "traypulse-window"
 
@@ -16,7 +20,7 @@
 AppId={{3529C5E9-3D43-45A8-A541-C56DF372C0BA}
 AppName=TrayPulse
 AppVersion={#AppVersion}
-AppPublisherURL=https://github.com/Illia-Ivanilov/TrayPulse
+AppPublisherURL={#AppUrl}
 VersionInfoVersion={#AppVersion}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -32,8 +36,8 @@ WizardStyle=modern dynamic
 WizardImageFile=..\assets\brand\wizard-large-100.png,..\assets\brand\wizard-large-150.png,..\assets\brand\wizard-large-200.png
 WizardSmallImageFile=..\assets\brand\wizard-small-100.png,..\assets\brand\wizard-small-150.png,..\assets\brand\wizard-small-200.png
 WizardImageBackColor=$202020
-; Fallback only: the app is closed first by the [Code] section; asks the user if it is still running.
-AppMutex=Local\traypulse-single-instance
+; No AppMutex: Setup checks it before PrepareToInstall, which would stop the wizard before the
+; [Code] section can close the app. The app is closed in PrepareToInstall / usAppMutexCheck.
 ; The Restart Manager cannot close the app (its window ignores WM_QUERYENDSESSION).
 CloseApplications=no
 
@@ -42,6 +46,7 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [CustomMessages]
 AutostartTask=Запускать при входе в Windows
+StillRunning=Закройте TrayPulse (значок в области уведомлений, меню «Выход») и повторите.
 RemoveSettings=Удалить настройки TrayPulse (конфигурацию и журнал)?
 
 [Files]
@@ -72,48 +77,60 @@ const
 
 // Asks a running TrayPulse to close: WM_CLOSE takes the same path as the menu item "Выход"
 // (icons removed, config already saved). Waits until its single-instance mutex is gone.
-procedure CloseTrayPulse;
+// Returns True when TrayPulse is not running (any more).
+function CloseTrayPulse: Boolean;
 var
   Wnd: HWND;
   I: Integer;
 begin
   Wnd := FindWindowByClassName('{#WindowClass}');
-  if Wnd = 0 then
-    Exit;
-  PostMessage(Wnd, WmClose, 0, 0);
+  if Wnd <> 0 then
+    PostMessage(Wnd, WmClose, 0, 0);
   for I := 1 to WaitSteps do
   begin
     if not CheckForMutexes(MutexName) then
-      Exit;
+      Break;
     Sleep(WaitStepMs);
   end;
-  // Still running: AppMutex (setup) or the uninstaller's own check asks the user.
+  Result := not CheckForMutexes(MutexName);
 end;
 
-function InitializeSetup: Boolean;
+// Not in InitializeSetup (runs before the wizard): cancelling the wizard must leave TrayPulse running.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  CloseTrayPulse;
-  Result := True;
-end;
-
-function InitializeUninstall: Boolean;
-begin
-  CloseTrayPulse;
-  Result := True;
+  if CloseTrayPulse then
+    Result := ''
+  else
+    Result := CustomMessage('StillRunning');
 end;
 
 // Same rule as points_to in src/autostart.rs: unquoted value equals the exe, case-insensitive.
 function RunValuePointsToApp: Boolean;
 var
   Value: String;
+  N: Integer;
 begin
-  Result := RegQueryStringValue(HKCU, RunKey, RunValueName, Value) and
-    (CompareText(RemoveQuotes(Trim(Value)), ExpandConstant('{app}\traypulse.exe')) = 0);
+  Result := False;
+  if not RegQueryStringValue(HKCU, RunKey, RunValueName, Value) then
+    Exit;
+  Value := Trim(Value);
+  N := Length(Value);
+  if (N >= 2) and (Value[1] = '"') and (Value[N] = '"') then
+    Value := Copy(Value, 2, N - 2);
+  Result := (Value <> '') and
+    (AnsiLowercase(Value) = AnsiLowercase(ExpandConstant('{app}\traypulse.exe')));
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if CurUninstallStep = usUninstall then
+  if CurUninstallStep = usAppMutexCheck then
+  begin
+    // After the user confirmed the uninstall; the app is closed here, not earlier.
+    while not CloseTrayPulse do
+      if MsgBox(CustomMessage('StillRunning'), mbError, MB_OKCANCEL) <> IDOK then
+        Abort;
+  end
+  else if CurUninstallStep = usUninstall then
   begin
     // Also removes the value written by the app menu (the installer did not log it);
     // a value that points to a portable copy elsewhere stays.

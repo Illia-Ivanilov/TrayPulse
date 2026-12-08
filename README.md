@@ -14,9 +14,9 @@ Installer (recommended):
 2. It installs to `%LOCALAPPDATA%\Programs\TrayPulse`, adds a Start menu shortcut and an entry in «Параметры – Приложения». Optional task «Запускать при входе в Windows» does the same as «Автозапуск» in the tray menu. The last page offers «Запустить TrayPulse».
 3. Upgrade: run a newer setup. A running TrayPulse is closed automatically and your settings are kept.
 
-Uninstall: «Параметры – Приложения» › TrayPulse › Удалить. A running TrayPulse is closed first. The uninstaller then asks «Удалить настройки TrayPulse?»; the default «Нет» keeps `%APPDATA%	raypulse` (config) and `%LOCALAPPDATA%	raypulse` (log).
+Uninstall: «Параметры – Приложения» › TrayPulse › Удалить. A running TrayPulse is closed first. The uninstaller then asks «Удалить настройки TrayPulse (конфигурацию и журнал)?»; the default «Нет» keeps `%APPDATA%\traypulse` (config) and `%LOCALAPPDATA%\traypulse` (log).
 
-Portable: download `traypulse.exe`, put it in any folder and run it. Optional autostart: tick «Автозапуск» in the tray menu; it stores the current exe path, so move the exe to its final place first. To uninstall: untick «Автозапуск», choose «Выход», then delete the exe, `%APPDATA%	raypulse` and `%LOCALAPPDATA%	raypulse`.
+Portable: download `traypulse.exe`, put it in any folder and run it. Optional autostart: tick «Автозапуск» in the tray menu; it stores the current exe path, so move the exe to its final place first. To uninstall: untick «Автозапуск», choose «Выход», then delete the exe, `%APPDATA%\traypulse` and `%LOCALAPPDATA%\traypulse`.
 
 ## Limits of 0.1
 

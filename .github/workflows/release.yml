@@ -13,11 +13,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: cargo build --release
-      - run: choco install innosetup --version 6.6.1 -y --no-progress
+      - name: Install Inno Setup
+        run: choco install innosetup --version 6.6.1 --allow-downgrade -y --no-progress
       - name: Build installer
         run: |
-          $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" "/DExeDir=..\target\release" "/O..\target\release" installer\traypulse.iss
+          $pkg = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0]
+          $v = $pkg.version
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" "/DAppUrl=$($pkg.repository)" "/DExeDir=$PWD\target\release" "/O$PWD\target\release" installer\traypulse.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "VERSION=$v" >> $env:GITHUB_ENV
       - run: gh release create "$env:GITHUB_REF_NAME" target/release/traypulse.exe "target/release/TrayPulse-Setup-$env:VERSION.exe" --verify-tag --generate-notes

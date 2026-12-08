@@ -21,7 +21,7 @@ fn directive(iss: &str, name: &str) -> String {
 }
 
 #[test]
-fn fr_14_ac1_iss_is_utf8_with_bom() {
+fn fr_14_ac2_iss_is_utf8_with_bom() {
     // the Russian texts need it on Inno Setup older than 6.3 and it does no harm on newer ones
     let b = iss_bytes();
     assert_eq!(b[..3], [0xEF, 0xBB, 0xBF]);
@@ -79,10 +79,16 @@ fn fr_14_ac3_code_closes_app_and_cleans_up() {
     assert!(code.contains("FindWindowByClassName('{#WindowClass}')"));
     assert!(code.contains("PostMessage(Wnd, WmClose,") && code.contains("WmClose = 16;"));
     assert!(code.contains("CheckForMutexes(MutexName)"));
-    for event in ["InitializeSetup", "InitializeUninstall"] {
-        let body = &code[code.find(&format!("function {event}")).expect(event)..];
-        assert!(body[..body.find("end;").expect("end")].contains("CloseTrayPulse;"));
-    }
+    // not before the wizard / the uninstall confirmation: only in PrepareToInstall and usAppMutexCheck
+    assert!(!code.contains("InitializeSetup;") && !code.contains("function InitializeUninstall"));
+    let body = &code[code
+        .find("function PrepareToInstall")
+        .expect("PrepareToInstall")..];
+    assert!(body[..body.find("end;").expect("end")].contains("CloseTrayPulse"));
+    let step = &code[code.find("= usAppMutexCheck").expect("usAppMutexCheck")..];
+    assert!(step[..step.find("else if").expect("else")].contains("CloseTrayPulse"));
+    // AppMutex would stop Setup before PrepareToInstall
+    assert!(!s.lines().any(|l| l.starts_with("AppMutex=")));
     // the Run value is removed at uninstall, only when it points to the installed exe
     assert!(code.contains("RunValuePointsToApp"));
     assert!(code.contains("RegDeleteValue(HKCU, RunKey, RunValueName)"));
@@ -117,4 +123,22 @@ fn fr_14_ac5_release_attaches_installer() {
 fn fr_14_ac6_readme_mentions_installer_and_smartscreen() {
     let readme = std::fs::read_to_string(format!("{ROOT}/README.md")).expect("README.md");
     assert!(readme.contains("TrayPulse-Setup") && readme.contains("SmartScreen"));
+}
+
+#[test]
+fn fr_14_ac5_app_url_comes_from_the_build() {
+    let s = iss();
+    assert!(s.contains("AppPublisherURL={#AppUrl}") && s.contains("#ifndef AppUrl"));
+    assert!(!s.contains("github.com"));
+}
+
+#[test]
+fn fr_14_ac6_docs_have_no_tab_characters() {
+    for f in ["README.md", "docs/decisions.md", "docs/SPEC.md"] {
+        let text = std::fs::read_to_string(format!("{ROOT}/{f}")).expect(f);
+        assert!(
+            !text.contains('\t'),
+            "{f} contains a TAB (a lost backslash)"
+        );
+    }
 }
