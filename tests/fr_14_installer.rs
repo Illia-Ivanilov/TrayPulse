@@ -99,7 +99,8 @@ fn fr_14_ac2_custom_messages_in_all_languages() {
                 }
             }
         }
-        if lang == "ukrainian" {
+        if lang == "ukrainian" && key != "LaunchProgram" {
+            // "Запустити %1" has none of these letters
             assert!(
                 v.chars().any(|c| "іїєґ".contains(c)),
                 "Russian pasted as Ukrainian? {line}"
@@ -108,17 +109,14 @@ fn fr_14_ac2_custom_messages_in_all_languages() {
     }
     assert!(!keys[0].is_empty());
     assert!(keys[0] == keys[1] && keys[1] == keys[2], "key sets differ");
-    // every used message exists (LaunchProgram is defined by each .isl)
+    // every used message exists
     let used = s
         .split("CustomMessage('")
         .skip(1)
         .chain(s.split("{cm:").skip(1))
         .map(|t| t.split(['\'', '}', ',']).next().expect("name"));
     for name in used {
-        assert!(
-            name == "LaunchProgram" || keys[0].contains(name),
-            "unknown message {name}"
-        );
+        assert!(keys[0].contains(name), "unknown message {name}");
     }
 }
 

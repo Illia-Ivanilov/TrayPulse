@@ -11,7 +11,7 @@ A lightweight Windows tray monitor written in Rust. It shows CPU load, RAM usage
 Installer (recommended):
 
 1. Download `TrayPulse-Setup-<version>.exe` from the GitHub Releases page and run it. It is per-user: no administrator rights, no UAC prompt.
-2. By default it installs to `%LOCALAPPDATA%\Programs\TrayPulse` (the folder can be changed on the first install; upgrades reuse it), adds a Start menu shortcut and an entry in «Параметры – Приложения». Optional task «Запускать при входе в Windows» does the same as «Автозапуск» in the tray menu. The last page offers «Запустить TrayPulse».
+2. By default it installs to `%LOCALAPPDATA%\Programs\TrayPulse` (the folder can be changed on the first install; upgrades reuse it), adds a Start menu shortcut and an entry in «Параметры – Приложения». Optional task «Запускать TrayPulse автоматически при входе в Windows» does the same as «Автозапуск» in the tray menu. The last page offers «Запустить TrayPulse».
 3. Upgrade: run a newer setup. A running TrayPulse is closed automatically and your settings are kept.
 
 Uninstall: «Параметры – Приложения» › TrayPulse › Удалить. A running TrayPulse is closed first. The uninstaller then asks «Удалить настройки TrayPulse (конфигурацию и журнал)?»; the default «Нет» keeps `%APPDATA%\traypulse` (config) and `%LOCALAPPDATA%\traypulse` (log).

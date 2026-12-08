@@ -52,15 +52,19 @@ Name: "ukrainian"; MessagesFile: "compiler:Languages\Ukrainian.isl"
 
 [CustomMessages]
 ; The menu item name «Выход» stays Russian in every language: the app UI is Russian only.
-russian.AutostartTask=Запускать при входе в Windows
-english.AutostartTask=Start when signing in to Windows
-ukrainian.AutostartTask=Запускати під час входу в Windows
-russian.StillRunning=Закройте TrayPulse (значок в области уведомлений, меню «Выход») и повторите.
+russian.AutostartTask=Запускать TrayPulse автоматически при входе в Windows
+english.AutostartTask=Start TrayPulse automatically when you sign in to Windows
+ukrainian.AutostartTask=Запускати TrayPulse автоматично під час входу в Windows
+russian.StillRunning=Закройте TrayPulse (значок в области уведомлений, пункт меню «Выход») и повторите.
 english.StillRunning=Close TrayPulse (notification area icon, menu item "Выход") and try again.
 ukrainian.StillRunning=Закрийте TrayPulse (значок в області сповіщень, пункт меню «Выход») і спробуйте ще раз.
 russian.RemoveSettings=Удалить настройки TrayPulse (конфигурацию и журнал)?
 english.RemoveSettings=Remove TrayPulse settings (configuration and log)?
 ukrainian.RemoveSettings=Видалити налаштування TrayPulse (конфігурацію та журнал)?
+; Same text as the .isl; the Ukrainian .isl says «Відкрити» (open), the others say launch.
+russian.LaunchProgram=Запустить %1
+english.LaunchProgram=Launch %1
+ukrainian.LaunchProgram=Запустити %1
 
 [Files]
 Source: "{#ExeDir}\traypulse.exe"; DestDir: "{app}"; Flags: ignoreversion
