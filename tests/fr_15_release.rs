@@ -26,3 +26,20 @@ fn fr_15_ac1_lock_matches_cargo_version() {
         .expect("traypulse package");
     assert!(block.contains(&format!("version = \"{VERSION}\"")));
 }
+
+#[test]
+fn fr_15_ac1_readme_covers_release() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md"))
+        .expect("README.md");
+    for needle in [
+        "assets/brand/logo-256.png",
+        "docs/banner.jpg",
+        "TrayPulse-Setup",
+        "Значки",
+        "О программе",
+        "CHANGELOG.md",
+    ] {
+        assert!(text.contains(needle), "README lacks {needle}");
+    }
+    assert!(!text.contains("Limits of 0.1"));
+}

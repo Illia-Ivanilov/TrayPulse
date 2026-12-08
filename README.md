@@ -18,7 +18,11 @@ Uninstall: «Параметры – Приложения» › TrayPulse › У�
 
 Portable: download `traypulse.exe`, put it in any folder and run it. Optional autostart: tick «Автозапуск» in the tray menu; it stores the current exe path, so move the exe to its final place first. To uninstall: untick «Автозапуск», choose «Выход», then delete the exe, `%APPDATA%\traypulse` and `%LOCALAPPDATA%\traypulse`.
 
-## Limits of 0.1
+## Menu
+
+Right-click a tray icon: «Значки» shows or hides each icon, «Вид» switches «Фигуры» / «Цифры», «Таймер» starts a countdown or the stopwatch, «Автозапуск», «О программе» (version), «Выход». See `CHANGELOG.md` for what changed in each version.
+
+## Limits of 0.2
 
 - Mouse battery: only the Hellyberry HM47 Pro through its 2.4 GHz dongle (accuracy about ±10 %, the protocol is undocumented).
 - GPU temperature comes from D3DKMT and is verified on NVIDIA only. The icon is hidden if no adapter reports a temperature.
