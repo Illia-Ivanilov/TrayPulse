@@ -51,3 +51,17 @@ fn fr_12_ac3_readme_local_images_exist() {
         "expected the logo and the banner, found {found}"
     );
 }
+
+#[test]
+fn fr_14_ac2_wizard_small_sizes() {
+    for (dpi, t) in [(100, 58), (150, 87), (200, 116)] {
+        assert_eq!(png_size(&format!("wizard-small-{dpi}.png")), (t, t));
+    }
+}
+
+#[test]
+fn fr_14_ac2_wizard_large_sizes() {
+    for (dpi, size) in [(100, (164, 314)), (150, (246, 471)), (200, (328, 628))] {
+        assert_eq!(png_size(&format!("wizard-large-{dpi}.png")), size);
+    }
+}

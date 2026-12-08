@@ -1,5 +1,5 @@
-//! Writes the logo files from `assets/brand/logo.txt`: `assets/app.ico`, the README logo and the
-//! social preview in `assets/brand/`. Run by hand
+//! Writes the logo files from `assets/brand/logo.txt`: `assets/app.ico`, the README logo, the
+//! social preview and the installer wizard images in `assets/brand/`. Run by hand
 //! (`cargo run --example make_logo`), never by the build; the output is deterministic.
 
 // the example includes the whole module but uses only part of it
@@ -80,6 +80,36 @@ fn social_preview(mark: &logo::Mark) -> Res<Vec<u8>> {
     Ok(out)
 }
 
+/// Installer side image: the logo, 3/4 of the width, centred on the dark panel, opaque RGB.
+fn wizard_large(mark: &logo::Mark, w: u32, h: u32) -> Res<Vec<u8>> {
+    const BG: u32 = 0x20_20_20;
+    let t = w * 3 / 4;
+    let px = logo::render(mark, t).ok_or("no logo grid for this size")?;
+    let (x0, y0) = ((w - t) / 2, (h - t) / 2);
+    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (lx, ly) = (x.wrapping_sub(x0), y.wrapping_sub(y0));
+            let p = if lx < t && ly < t {
+                px.get((ly * t + lx) as usize).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            let a = p >> 24;
+            for shift in [16, 8, 0] {
+                let (s, d) = ((p >> shift) & 0xFF, (BG >> shift) & 0xFF);
+                rgb.push(((s * a + d * (255 - a) + 127) / 255) as u8);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, w, h);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()?.write_image_data(&rgb)?;
+    Ok(out)
+}
+
 /// ICO entry data for a `t` px image: 32-bit BGRA DIB (height doubled, empty AND mask).
 fn dib(px: &[u32], t: u32) -> Vec<u8> {
     let mut d = Vec::new();
@@ -140,6 +170,19 @@ fn run() -> Res<()> {
         root.join("assets/brand/social-preview.png"),
         social_preview(mark)?,
     )?;
+    // Inno Setup picks the best file for the DPI: 100 %, 150 %, 200 % (large 164x314, small 58x58).
+    for (dpi, k) in [(100, 100), (150, 150), (200, 200)] {
+        let small = logo::render(mark, 58 * k / 100).ok_or("no small wizard render")?;
+        let t = 58 * k / 100;
+        fs::write(
+            root.join(format!("assets/brand/wizard-small-{dpi}.png")),
+            png_rgba(&small, t, t)?,
+        )?;
+        fs::write(
+            root.join(format!("assets/brand/wizard-large-{dpi}.png")),
+            wizard_large(mark, 164 * k / 100, 314 * k / 100)?,
+        )?;
+    }
     Ok(())
 }
 
