@@ -87,12 +87,11 @@ fn fr_14_ac2_custom_messages_in_all_languages() {
             .unwrap_or_else(|| panic!("unknown prefix in {line}"));
         keys[i].insert(key);
         if lang == "english" {
-            // Cyrillic only inside the quoted menu item «…»
+            // Cyrillic only inside the quoted menu item "…" (straight quotes)
             let mut inside = false;
             for c in v.chars() {
                 match c {
-                    '«' => inside = true,
-                    '»' => inside = false,
+                    '"' => inside = !inside,
                     c => assert!(
                         inside || !('\u{400}'..='\u{4FF}').contains(&c),
                         "Cyrillic in English text: {line}"

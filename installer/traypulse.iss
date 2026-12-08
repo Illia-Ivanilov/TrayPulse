@@ -54,9 +54,9 @@ Name: "ukrainian"; MessagesFile: "compiler:Languages\Ukrainian.isl"
 ; The menu item name «Выход» stays Russian in every language: the app UI is Russian only.
 russian.AutostartTask=Запускать при входе в Windows
 english.AutostartTask=Start when signing in to Windows
-ukrainian.AutostartTask=Запускати під час входу у Windows
+ukrainian.AutostartTask=Запускати під час входу в Windows
 russian.StillRunning=Закройте TrayPulse (значок в области уведомлений, меню «Выход») и повторите.
-english.StillRunning=Close TrayPulse (notification area icon, menu item «Выход») and try again.
+english.StillRunning=Close TrayPulse (notification area icon, menu item "Выход") and try again.
 ukrainian.StillRunning=Закрийте TrayPulse (значок в області сповіщень, пункт меню «Выход») і спробуйте ще раз.
 russian.RemoveSettings=Удалить настройки TrayPulse (конфигурацию и журнал)?
 english.RemoveSettings=Remove TrayPulse settings (configuration and log)?
