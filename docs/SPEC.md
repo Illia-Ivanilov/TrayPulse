@@ -207,7 +207,7 @@ Inno Setup script `installer/traypulse.iss`, built in CI. Per-user install, no a
 
 - AC1: `PrivilegesRequired=lowest`, install dir `{localappdata}\Programs\TrayPulse`, Start menu shortcut, uninstall entry in «Параметры – Приложения» with the logo and version; optional «Запускать при входе в Windows» task writes the same `HKCU\...\Run\traypulse` value as the menu; Russian UI (`Russian.isl`).
 - AC2: style: modern wizard with the logo images (`WizardImageFile`, `WizardSmallImageFile`, from `assets/brand/`) and the product colours; texts short and Russian.
-- AC3: uninstall stops a running TrayPulse first (closes it via its window message or asks the user), removes the exe, the shortcut and the `Run` value; `%APPDATA%\traypulse` (config) and the log stay unless the user ticks «Удалить настройки».
+- AC3: uninstall stops a running TrayPulse first (closes it via its window message or asks the user), removes the exe, the shortcut and the `Run` value; `%APPDATA%\traypulse` (config) and the log stay unless the user confirms «Удалить настройки?» (Yes/No box after uninstall, default «Нет»).
 - AC4: an upgrade over an older version keeps the config and closes the running app before copying.
 - AC5: `release.yml` builds the installer after `cargo build --release` and attaches `TrayPulse-Setup-<version>.exe` next to the portable `traypulse.exe`; the version comes from `Cargo.toml`.
 - AC6 (manual): install, run, upgrade, uninstall on Windows 11 without admin rights (Windows Sandbox); the logo shows in the «Параметры – Приложения» entry; the SmartScreen warning is expected and described in README.

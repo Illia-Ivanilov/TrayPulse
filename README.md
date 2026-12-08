@@ -8,11 +8,15 @@ A lightweight Windows tray monitor written in Rust. It shows CPU load, RAM usage
 
 ## Install
 
-1. Download `traypulse.exe` from the GitHub Releases page.
-2. Put it in any folder, for example `%LOCALAPPDATA%\Programs\TrayPulse`, and run it.
-3. Optional autostart: tick «Автозапуск» in the tray menu. It stores the current exe path, so move the exe to its final place first.
+Installer (recommended):
 
-Uninstall: untick «Автозапуск», choose «Выход», then delete the exe, `%APPDATA%\traypulse` and `%LOCALAPPDATA%\traypulse`.
+1. Download `TrayPulse-Setup-<version>.exe` from the GitHub Releases page and run it. It is per-user: no administrator rights, no UAC prompt.
+2. It installs to `%LOCALAPPDATA%\Programs\TrayPulse`, adds a Start menu shortcut and an entry in «Параметры – Приложения». Optional task «Запускать при входе в Windows» does the same as «Автозапуск» in the tray menu. The last page offers «Запустить TrayPulse».
+3. Upgrade: run a newer setup. A running TrayPulse is closed automatically and your settings are kept.
+
+Uninstall: «Параметры – Приложения» › TrayPulse › Удалить. A running TrayPulse is closed first. The uninstaller then asks «Удалить настройки TrayPulse?»; the default «Нет» keeps `%APPDATA%	raypulse` (config) and `%LOCALAPPDATA%	raypulse` (log).
+
+Portable: download `traypulse.exe`, put it in any folder and run it. Optional autostart: tick «Автозапуск» in the tray menu; it stores the current exe path, so move the exe to its final place first. To uninstall: untick «Автозапуск», choose «Выход», then delete the exe, `%APPDATA%	raypulse` and `%LOCALAPPDATA%	raypulse`.
 
 ## Limits of 0.1
 
@@ -24,7 +28,7 @@ Uninstall: untick «Автозапуск», choose «Выход», then delete t
 
 ## SmartScreen
 
-The exe is not signed, so Windows may show "Windows protected your PC". Click «Подробнее» ("More info"), then "Run anyway". Some antivirus tools may also warn about programs that write to the `Run` registry key (the autostart feature).
+The installer and the exe are not signed (code signing is out of scope), so Windows may show "Windows protected your PC" (SmartScreen). Click «Подробнее» ("More info"), then «Выполнить в любом случае» ("Run anyway"). Some antivirus tools may also warn about programs that write to the `Run` registry key (the autostart feature).
 
 ## Pinning tray icons
 

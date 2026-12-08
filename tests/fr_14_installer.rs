@@ -112,3 +112,9 @@ fn fr_14_ac5_release_attaches_installer() {
     let ci = std::fs::read_to_string(format!("{ROOT}/.github/workflows/ci.yml")).expect("ci.yml");
     assert!(ci.contains("contents: read") && !ci.contains("contents: write"));
 }
+
+#[test]
+fn fr_14_ac6_readme_mentions_installer_and_smartscreen() {
+    let readme = std::fs::read_to_string(format!("{ROOT}/README.md")).expect("README.md");
+    assert!(readme.contains("TrayPulse-Setup") && readme.contains("SmartScreen"));
+}
